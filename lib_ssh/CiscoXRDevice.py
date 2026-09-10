@@ -1,15 +1,16 @@
-from function_ssh.SSHDeviceBase import SSHDeviceBase
+from lib_ssh.SSHDeviceBase import SSHDeviceBase
 import re
 import logging
 
 logger = logging.getLogger(__name__)
 
-class RuijieDevice(SSHDeviceBase):
+class CiscoXRDevice(SSHDeviceBase):
     def __init__(self, host, username, password):
         init_prompt = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
 
         self.error_prompts = [
             "at '^' marker",
+            "Incomplete command",
             "authorization failed"
         ]
         self.next_prompts = []
@@ -21,7 +22,7 @@ class RuijieDevice(SSHDeviceBase):
         if ret:
             prompt, detail = ret
             if prompt is False:
-                raise ValueError("{} 执行terminal length 0失败, 回显{}".format(self.host, detail))
+                raise ValueError("{} 执行terminal length 0 失败, 回显{}".format(self.host, detail))
 
     def _new_terminal(self):
         reg_init = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
@@ -58,11 +59,10 @@ class RuijieDevice(SSHDeviceBase):
                         if cmd_cache.strip().endswith("]?"):
                             self.ssh_shell.sendall("\n".encode("utf-8", "ignore"))
                         if cmd_cache.strip().endswith("yes/no]:"):
-                            self.ssh_shell.sendall("yes\n".encode("utf-8", "ignore"))
-                        if cmd_cache.strip().endswith("Y/N]:"):
-                            self.ssh_shell.sendall("Y\n".encode("utf-8", "ignore"))
-                        if cmd_cache.strip().endswith("Y/N]"):
-                            self.ssh_shell.sendall("Y\n".encode("utf-8", "ignore"))
+                            if command in ["exit","end"]:
+                                self.ssh_shell.sendall("no\n".encode("utf-8", "ignore"))
+                            else:
+                                self.ssh_shell.sendall("yes\n".encode("utf-8", "ignore"))
                 else:
                     break
             except Exception as e:

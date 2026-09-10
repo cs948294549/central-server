@@ -1,15 +1,16 @@
-from function_ssh.SSHDeviceBase import SSHDeviceBase
+from lib_ssh.SSHDeviceBase import SSHDeviceBase
 import re
 import logging
 
 logger = logging.getLogger(__name__)
 
-class HillStoneDevice(SSHDeviceBase):
+class CiscoNXDevice(SSHDeviceBase):
     def __init__(self, host, username, password):
-        init_prompt = re.compile(r"([a-zA-Z0-9_()/:.+-]+?)#$")
+        init_prompt = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
 
         self.error_prompts = [
-            "^-----unrecognized keyword run",
+            "at '^' marker",
+            "Incomplete command",
             "authorization failed"
         ]
         self.next_prompts = []
@@ -22,7 +23,7 @@ class HillStoneDevice(SSHDeviceBase):
         if ret:
             prompt, detail = ret
             if prompt is False:
-                raise ValueError("{} 执行terminal length 0失败, 回显{}".format(self.host, detail))
+                raise ValueError("{} 执行terminal length 0 失败, 回显{}".format(self.host, detail))
 
     def _new_terminal(self):
         reg_init = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
@@ -31,7 +32,7 @@ class HillStoneDevice(SSHDeviceBase):
         status_enable = reg_enable.findall(self.current_prompt)
         while len(status_init) == 1 and len(status_enable) == 1:
             logger.debug("设备{} 当前游标位置{}".format(self.host, self.current_prompt))
-            self._send_command("exit")
+            self._send_command("end")
             status_init = reg_init.findall(self.current_prompt)
             status_enable = reg_enable.findall(self.current_prompt)
 
@@ -58,14 +59,16 @@ class HillStoneDevice(SSHDeviceBase):
                     else:
                         if cmd_cache.strip().endswith("]?"):
                             self.ssh_shell.sendall("\n".encode("utf-8", "ignore"))
-
-                        if cmd_cache.strip().endswith("Backup start configuration file, are you sure? y/[n]:"):
-                            self.ssh_shell.sendall("n\n".encode("utf-8", "ignore"))
-                        else:
-                            if cmd_cache.strip().endswith("[y]/n:"):
-                                self.ssh_shell.sendall("y\n".encode("utf-8", "ignore"))
-                            if cmd_cache.strip().endswith("y/[n]:"):
-                                self.ssh_shell.sendall("n\n".encode("utf-8", "ignore"))
+                        if cmd_cache.strip().endswith("yes/no]:"):
+                            if command in ["exit","end"]:
+                                self.ssh_shell.sendall("no\n".encode("utf-8", "ignore"))
+                            else:
+                                self.ssh_shell.sendall("yes\n".encode("utf-8", "ignore"))
+                        if cmd_cache.strip().endswith("Do you wish to proceed anyway? (y/n)  [n]"):
+                            if command in ["exit", "end"]:
+                                self.ssh_shell.sendall("no\n".encode("utf-8", "ignore"))
+                            else:
+                                self.ssh_shell.sendall("yes\n".encode("utf-8", "ignore"))
                 else:
                     break
             except Exception as e:
