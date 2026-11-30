@@ -685,7 +685,10 @@ class IpamDB(mysqldb_netops):
     def get_net_request_list(self, data):
         """
         查询网段登记请求
-        :param data: {id, status, ip, device, mask}，ip/device 为模糊匹配
+        :param data: {id, status, ip, device, mask, port_status}，ip/device 为模糊匹配
+
+        port_status 传 "none" 查接口状态为空的记录：getfulltextDeviceGates 里
+        ports 是 left join，网关对应的端口行缺失时这个字段就是空的
         """
         try:
             data = waf(data)
@@ -698,6 +701,12 @@ class IpamDB(mysqldb_netops):
             if data.get("status"):
                 conditions.append("status = %s")
                 params.append(data["status"])
+            if data.get("port_status"):
+                if data["port_status"] == "none":
+                    conditions.append("(port_status IS NULL OR port_status = '')")
+                else:
+                    conditions.append("port_status = %s")
+                    params.append(str(data["port_status"]))
             if data.get("mask"):
                 conditions.append("mask = %s")
                 params.append(str(data["mask"]))
