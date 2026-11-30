@@ -251,3 +251,137 @@ def delete_ipam_address(data):
     db = IpamDB()
     result = db.delete_ipaddr_item(data)
     return result
+
+
+# ==================== 网段登记请求 ====================
+
+# 人工可以标的状态：忽略 / 取消忽略
+MANUAL_REQUEST_STATUS = ("pending", "ignored")
+
+# 登记时允许人工套用的 ipam_net 字段
+APPROVE_FIELDS = ["status", "location", "isp", "role", "label", "comment", "manage_user"]
+
+
+@decorator_checkparams(key_array=[])
+def get_net_request_list(data):
+    """查询网段登记请求列表"""
+    db = IpamDB()
+    result = db.get_net_request_list(data)
+    return result
+
+
+def update_net_request(data):
+    """
+    批量标记请求（忽略 / 取消忽略 / 改备注）
+
+    不套 decorator_checkparams：那个装饰器缺参时返回 dict，会跟正常返回的
+    影响行数混在一起，调用方不好判断，这里自己校验、统一返回 "failed"
+    """
+    ids = data.get("ids")
+    if not isinstance(ids, list) or len(ids) == 0:
+        return "failed"
+
+    if "status" in data and data["status"] not in MANUAL_REQUEST_STATUS:
+        logger.error(f"网段登记请求状态取值非法: {data['status']}")
+        return "failed"
+
+    db = IpamDB()
+    result = db.update_net_request(data)
+    return result
+
+
+def _default_comment(request_item):
+    """用采集来源拼一条描述，便于事后追溯这条网段是怎么进来的，不超过300字符"""
+    parts = []
+    device = request_item.get("device_name") or request_item.get("device_ip")
+    if device:
+        parts.append(device)
+    if request_item.get("port_name"):
+        parts.append(request_item["port_name"])
+    if request_item.get("port_alias"):
+        parts.append(request_item["port_alias"])
+
+    comment = "采集登记: " + " ".join(parts) if parts else "采集登记"
+    return comment[:300]
+
+
+def _build_net_data(request_item, extra, handled_by):
+    """把一条请求拼成 ipam_net 的写入数据，extra 里人工填了的字段优先"""
+    net_data = {
+        "ip": request_item["ip"],
+        "mask": request_item["mask"],
+        "gateway": request_item.get("gateway", ""),
+        "status": "1",
+        "location": "",
+        "isp": "",
+        "role": "",
+        "label": "",
+        "comment": _default_comment(request_item),
+        "manage_user": handled_by,
+    }
+    for key in APPROVE_FIELDS:
+        if extra.get(key) not in (None, ""):
+            net_data[key] = extra[key]
+    return net_data
+
+
+def approve_net_requests(data):
+    """
+    批量登记：把请求的网段写进 ipam_net，成功的请求随即删除
+
+    请求表是采集结果的镜像，网段进了台账请求就没有意义了，所以是删不是标状态；
+    删失败也不要紧，下一轮同步会比对出网段已登记再删一次。
+    逐条写而不是批量事务：某个网段写失败（如已被人工录入过）不该拖累其它网段
+    :param data: {ids: [1,2], handled_by, status/location/isp/role/label/comment/manage_user}
+    """
+    ids = data.get("ids")
+    if not isinstance(ids, list) or len(ids) == 0:
+        return {"status": "failed", "message": "ids参数必须是非空列表",
+                "success_count": 0, "failed_count": 0, "failed_items": []}
+
+    handled_by = data.get("handled_by", "")
+    requests = IpamDB().get_net_request_list({})
+    if requests == "failed":
+        return {"status": "failed", "message": "查询请求记录失败",
+                "success_count": 0, "failed_count": len(ids), "failed_items": []}
+
+    request_map = {str(item["id"]): item for item in requests}
+    approved_nets = []
+    failed_items = []
+
+    for request_id in ids:
+        request_item = request_map.get(str(request_id))
+        if request_item is None:
+            failed_items.append({"id": request_id, "reason": "请求记录不存在"})
+            continue
+
+        net_desc = f"{request_item['ip']}/{request_item['mask']}"
+        try:
+            ret = IpamDB().add_network_item(_build_net_data(request_item, data, handled_by))
+        except Exception as e:
+            logger.error(f"登记网段 {net_desc} 异常: {e}")
+            failed_items.append({"id": request_id, "net": net_desc, "reason": str(e)})
+            continue
+
+        if ret == "success":
+            approved_nets.append({"ip": request_item["ip"], "mask": request_item["mask"]})
+        else:
+            failed_items.append({"id": request_id, "net": net_desc,
+                                 "reason": "写入网段表失败，可能该网段已存在"})
+
+    if approved_nets:
+        if IpamDB().delete_net_request_by_net(approved_nets) == "failed":
+            # 网段已经进台账了，请求没删掉不影响正确性，下一轮同步会补上
+            logger.error(f"网段已登记，但清理 {len(approved_nets)} 条请求失败")
+
+    message = f"登记成功 {len(approved_nets)} 个网段"
+    if failed_items:
+        message += f"，失败 {len(failed_items)} 个"
+
+    return {
+        "status": "success" if approved_nets else "failed",
+        "message": message,
+        "success_count": len(approved_nets),
+        "failed_count": len(failed_items),
+        "failed_items": failed_items,
+    }

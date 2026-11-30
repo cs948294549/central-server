@@ -11,7 +11,8 @@ central-server/
 ├── tasks/                          # 任务模块目录
 │   ├── __init__.py
 │   ├── task_manager.py            # 任务管理器
-│   └── update_ipam_address.py     # IPAM地址更新任务
+│   ├── update_ipam_address.py     # IPAM地址更新任务
+│   └── sync_net_requests.py       # 网段登记请求同步任务
 ├── config/
 │   └── task_config.yaml           # 任务配置文件
 └── main.py                        # 主程序入口
@@ -181,6 +182,23 @@ python3 tasks/update_ipam_address.py
 2. 从 `arps` 表读取ARP信息
 3. 过滤无效数据（无效MAC、重复网关等）
 4. 批量写入IPAM地址表 (`ipam_ipaddr`)
+
+### 2. 网段登记请求同步任务
+
+- **任务ID**: `sync_net_requests`
+- **执行时间**: 每小时的 13 分、43 分（跟随接口地址采集节奏，半小时一轮）
+- **功能**: 采集到的接口地址换算成网段后与IPAM网段表比对，缺失的网段生成登记请求
+- **脚本**: `tasks/sync_net_requests.py`，支持 `--dry-run` 只比对不写库
+
+**功能说明：**
+1. 读 `CollectDB.getfulltextDeviceGates`（gates join ports / devices，带设备名、接口名、接口描述、接口状态）
+2. 网关 + 掩码换算成网段，过滤 /31 /32 与保留地址段，按网段去重（同网段多来源优先留接口 up 的）
+3. 与 `ipam_net` 按「网络地址 + 前缀长度」精确比对
+4. 缺失的网段 upsert 进 `ipam_net_request`，只刷新采集类字段，人工标的状态与备注不动
+5. 网段已在 `ipam_net` 的请求直接删除；超过 `stale_minutes`（默认45分钟）未采到的请求一并清理
+
+请求表是采集结果的镜像而非台账，所以忽略标记只对持续存在的网段有意义。
+建表语句见 `scripts/ipam_net_request.sql`。
 
 ## 注意事项
 

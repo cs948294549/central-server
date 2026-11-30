@@ -14,7 +14,10 @@ from function_collector.func_ipam import (
     add_tree_folder,
     update_tree_folder,
     delete_tree_folder,
-    move_tree_folder_member
+    move_tree_folder_member,
+    get_net_request_list,
+    update_net_request,
+    approve_net_requests
 )
 import logging
 
@@ -254,4 +257,55 @@ def del_ipam_address():
             return APIResponse.error(message="删除失败")
     except Exception as e:
         logger.error(f"删除IP地址异常: {e}")
+        return APIResponse.server_error(message=f"接口异常: {str(e)}")
+
+
+# ==================== 网段登记请求 ====================
+
+@ipam_bp.route('/request/list', methods=['POST'])
+def net_request_list():
+    """查询网段登记请求列表"""
+    try:
+        data = request.json or {}
+        result = get_net_request_list(data)
+        if result != "failed":
+            return APIResponse.success(data=result, message="查询成功")
+        else:
+            return APIResponse.error(message="查询失败")
+    except Exception as e:
+        logger.error(f"查询网段登记请求异常: {e}")
+        return APIResponse.server_error(message=f"接口异常: {str(e)}")
+
+
+@ipam_bp.route('/request/update', methods=['POST'])
+def net_request_update():
+    """批量标记请求（忽略/取消忽略/改备注）"""
+    try:
+        data = request.json
+        logger.info(f"{str(g.user)}标记网段登记请求，数据: {data}")
+        data["handled_by"] = g.user["username"]
+        result = update_net_request(data)
+        if result != "failed":
+            return APIResponse.success(message=f"操作成功，共 {result} 条")
+        else:
+            return APIResponse.error(message="操作失败")
+    except Exception as e:
+        logger.error(f"标记网段登记请求异常: {e}")
+        return APIResponse.server_error(message=f"接口异常: {str(e)}")
+
+
+@ipam_bp.route('/request/approve', methods=['POST'])
+def net_request_approve():
+    """批量登记网段到IPAM网段表"""
+    try:
+        data = request.json
+        logger.info(f"{str(g.user)}登记网段到IPAM，数据: {data}")
+        data["handled_by"] = g.user["username"]
+        result = approve_net_requests(data)
+        if result["status"] == "success":
+            return APIResponse.success(data=result, message=result["message"])
+        else:
+            return APIResponse.error(data=result, message=result["message"])
+    except Exception as e:
+        logger.error(f"登记网段到IPAM异常: {e}")
         return APIResponse.server_error(message=f"接口异常: {str(e)}")

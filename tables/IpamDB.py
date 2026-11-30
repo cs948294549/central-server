@@ -37,6 +37,29 @@ CREATE TABLE ipam_ipaddr(
     update_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '更新时间',
     PRIMARY KEY(ip_deci)
 );
+
+-- 网段登记请求表（建表语句见 scripts/ipam_net_request.sql）
+CREATE TABLE ipam_net_request(
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '请求ID',
+    ip VARCHAR(128) COLLATE utf8_bin NOT NULL COMMENT '网络地址，口径同 ipam_net.ip',
+    mask VARCHAR(4) COLLATE utf8_bin NOT NULL COMMENT '前缀长度，口径同 ipam_net.mask',
+    gateway VARCHAR(128) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '接口IP',
+    device_ip VARCHAR(64) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源设备IP',
+    device_name VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源设备名',
+    port_name VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口名',
+    port_alias VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口描述',
+    port_status VARCHAR(30) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '接口物理状态',
+    status VARCHAR(10) COLLATE utf8_bin NOT NULL DEFAULT 'pending' COMMENT 'pending=待登记 ignored=已忽略',
+    remark VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '备注',
+    handled_by VARCHAR(40) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '处理人',
+    create_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '首次发现时间',
+    update_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '状态变更时间',
+    last_seen VARCHAR(15) COLLATE utf8_bin NULL COMMENT '最近一次采集到的时间',
+    PRIMARY KEY(id),
+    UNIQUE KEY uk_net(ip, mask),
+    KEY idx_status(status),
+    KEY idx_device_ip(device_ip)
+);
 '''
 
 
@@ -591,6 +614,218 @@ class IpamDB(mysqldb_netops):
         except Exception as e:
             self.conn.rollback()
             logger.error(f"清理过期IP地址记录失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    # ==================== 网段登记请求 ====================
+
+    # 请求表字段顺序，查询与解码共用
+    REQUEST_FIELDS = ["id", "ip", "mask", "gateway", "device_ip", "device_name",
+                      "port_name", "port_alias", "port_status", "status", "remark",
+                      "handled_by", "create_time", "update_time", "last_seen"]
+
+    # 允许的状态取值，库层做一次兜底校验
+    # 网段登记进 ipam_net 后请求直接删除，所以不需要「已登记」这类终态
+    REQUEST_STATUS = ("pending", "ignored")
+
+    def upsert_net_request_batch(self, data_list):
+        """
+        批量写入网段登记请求（采集侧调用）
+
+        已存在的网段只刷新采集类字段与 last_seen，status / remark / handled_by 不动：
+        人工忽略过的网段不会被下一轮采集重新置回 pending
+        """
+        try:
+            if not data_list:
+                return "success"
+
+            timestamp = str(int(time.time()))
+            sql = '''INSERT INTO ipam_net_request
+                     (ip, mask, gateway, device_ip, device_name, port_name, port_alias,
+                      port_status, create_time, update_time, last_seen)
+                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                     ON DUPLICATE KEY UPDATE
+                     gateway = VALUES(gateway),
+                     device_ip = VALUES(device_ip),
+                     device_name = VALUES(device_name),
+                     port_name = VALUES(port_name),
+                     port_alias = VALUES(port_alias),
+                     port_status = VALUES(port_status),
+                     last_seen = VALUES(last_seen)'''
+
+            params_list = []
+            for item in data_list:
+                params_list.append((
+                    item["ip"],
+                    str(item["mask"]),
+                    item.get("gateway", ""),
+                    item.get("device_ip", ""),
+                    item.get("device_name", ""),
+                    item.get("port_name", ""),
+                    item.get("port_alias", ""),
+                    item.get("port_status", ""),
+                    timestamp,
+                    timestamp,
+                    timestamp
+                ))
+
+            self.cursor.executemany(sql, params_list)
+            self.conn.commit()
+            return "success"
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"批量写入网段登记请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def get_net_request_list(self, data):
+        """
+        查询网段登记请求
+        :param data: {id, status, ip, device, mask}，ip/device 为模糊匹配
+        """
+        try:
+            data = waf(data)
+            conditions = []
+            params = []
+
+            if data.get("id"):
+                conditions.append("id = %s")
+                params.append(int(data["id"]))
+            if data.get("status"):
+                conditions.append("status = %s")
+                params.append(data["status"])
+            if data.get("mask"):
+                conditions.append("mask = %s")
+                params.append(str(data["mask"]))
+            if data.get("ip"):
+                conditions.append("ip LIKE %s")
+                params.append("%" + str(data["ip"]) + "%")
+            if data.get("device"):
+                conditions.append("(device_ip LIKE %s OR device_name LIKE %s)")
+                keyword = "%" + str(data["device"]) + "%"
+                params.extend([keyword, keyword])
+
+            sql = "SELECT " + ", ".join(self.REQUEST_FIELDS) + " FROM ipam_net_request"
+            if conditions:
+                sql += " WHERE " + " AND ".join(conditions)
+            # 待处理的排在前面，同状态按网段地址排序，便于按地址段连续审核
+            sql += " ORDER BY FIELD(status, 'pending', 'ignored'), INET_ATON(ip), CAST(mask AS UNSIGNED)"
+
+            self.cursor.execute(sql, params)
+            results = []
+            for row in self.cursor.fetchall():
+                item = {}
+                for num in range(len(self.REQUEST_FIELDS)):
+                    item[self.REQUEST_FIELDS[num]] = row[num] if row[num] is not None else ""
+                results.append(item)
+            return results
+        except Exception as err:
+            logger.error("======IpamDB get_net_request_list error========\n{}".format(str(err)))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def update_net_request(self, data):
+        """
+        按 ids 批量更新请求的状态 / 备注 / 处理人
+        :param data: {ids: [1,2], status, remark, handled_by}
+        :return: 影响行数，失败返回 "failed"
+        """
+        try:
+            data = waf(data)
+            ids = [int(i) for i in data.get("ids") or []]
+            if not ids:
+                return "failed"
+
+            fields = ["update_time = %s"]
+            params = [str(int(time.time()))]
+
+            if "status" in data:
+                if data["status"] not in self.REQUEST_STATUS:
+                    logger.error(f"网段登记请求状态取值非法: {data['status']}")
+                    return "failed"
+                fields.append("status = %s")
+                params.append(data["status"])
+            if "remark" in data:
+                fields.append("remark = %s")
+                params.append(data["remark"])
+            if "handled_by" in data:
+                fields.append("handled_by = %s")
+                params.append(data["handled_by"])
+
+            if len(fields) == 1:
+                return "failed"
+
+            placeholders = ", ".join(["%s"] * len(ids))
+            sql = (f"UPDATE ipam_net_request SET {', '.join(fields)} "
+                   f"WHERE id IN ({placeholders})")
+            params.extend(ids)
+            self.cursor.execute(sql, params)
+            affected = self.cursor.rowcount
+            self.conn.commit()
+            return affected
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"更新网段登记请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def delete_net_request_by_net(self, nets):
+        """
+        按网段删除请求（网段已登记进 ipam_net 时调用）
+
+        人工在页面上登记、或从别处直接新增网段，请求都没有存在的意义了，直接删；
+        包括 ignored 的那些——网段已经在台账里，忽略标记也没用了
+        :param nets: [{"ip": "10.1.1.0", "mask": "24"}, ...]
+        :return: 删除条数，失败返回 "failed"
+        """
+        try:
+            if not nets:
+                return 0
+
+            sql = "DELETE FROM ipam_net_request WHERE ip = %s AND mask = %s"
+            params_list = [(n["ip"], str(n["mask"])) for n in nets]
+            self.cursor.executemany(sql, params_list)
+            deleted = self.cursor.rowcount
+            self.conn.commit()
+            return deleted
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"按网段删除登记请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def delete_net_request_stale(self, stale_minutes=30):
+        """
+        清理网段已消失的请求（接口删了、地址换了）
+
+        接口地址每半小时采一遍，一轮没采到就说明网段不在了，默认按 30 分钟算过期。
+        ignored 一并清理：本表是采集结果的镜像不是台账，网段都没了，
+        忽略标记也不用留——下次真又出现时重新提请求、重新标就行
+        :param stale_minutes: 超过多少分钟未被采集刷新则删除
+        :return: 删除条数，失败返回 "failed"
+        """
+        try:
+            cutoff = str(int(time.time()) - stale_minutes * 60)
+            # last_seen 为 10 位秒级时间戳字符串，空值的历史记录一并清理
+            sql = """DELETE FROM ipam_net_request
+                     WHERE last_seen IS NULL OR last_seen = '' OR last_seen < %s"""
+            self.cursor.execute(sql, (cutoff,))
+            deleted = self.cursor.rowcount
+            self.conn.commit()
+            return deleted
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"清理已消失的网段请求失败: {e}")
             return "failed"
         finally:
             self.cursor.close()

@@ -40,6 +40,15 @@ tasks:
     schedule: "30 23 * * *"  # 紧随前缀列表采集之后
     description: "更新ACL记录"
     enabled: true
+  # 网段登记请求：采集网关与 IPAM 比对
+  - id: sync_net_requests
+    type: cron
+    module: tasks.sync_net_requests
+    function: run
+    # 接口地址每半小时采一遍，跟着采集节奏走；错开整点和半点，避开采集本身
+    schedule: "13,43 * * * *"
+    description: "采集网关换算成网段后与IPAM网段表比对，缺失的网段生成登记请求"
+    enabled: false
   # VPC 网段同步到 IPAM
   - id: sync_vpc_to_ipam
     type: cron
