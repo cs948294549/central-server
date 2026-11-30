@@ -36,6 +36,7 @@ from function_poap.func_intent import (
     run_intent,
     get_snapshot_list as get_intent_snapshot_list,
     get_snapshot_detail as get_intent_snapshot_detail,
+    test_script,
 )
 from function_poap.intent_runner import run_script, validate_script, IntentScriptError
 
@@ -62,6 +63,7 @@ __all__ = [
     'run_intent',
     'get_intent_snapshot_list',
     'get_intent_snapshot_detail',
+    'test_script',
     'run_script',
     'validate_script',
     'IntentScriptError',

@@ -3,9 +3,12 @@
 
 意图的每个"模板 × 厂商"绑定各有一段 Python 脚本，入口为：
 
-    def params(inputs, unit, device, devices) -> dict
+    def params(inputs) -> dict
 
-脚本把统一入参转成这一台设备传给模板的参数。因为脚本由人编写、存库、
+脚本把统一入参转成这一台设备传给模板的参数。inputs 就是整个意图的
+入参：批次级字段、当前单元的字段，以及固定的设备标识（_hostname、
+_sn、_unit_name、_member_id）和同单元设备列表（_devices），全部平铺在
+同一个字典里，脚本不再有第二个参数。因为脚本由人编写、存库、
 在服务端执行，这里的取舍是：
 
     - 在独立子进程里跑，带超时与内存上限，超限即杀，不拖垮主服务
@@ -192,11 +195,11 @@ def _child(conn, code, payload):
     fn = scope.get("params")
     if not callable(fn):
         conn.send({"ok": False, "kind": "error", "lineno": None,
-                   "message": "脚本缺少入口函数 params(inputs, unit, device, devices)"})
+                   "message": "脚本缺少入口函数 params(inputs)"})
         return
 
     try:
-        result = fn(payload["inputs"], payload["unit"], payload["device"], payload["devices"])
+        result = fn(payload["inputs"])
     except IntentBusinessError as err:
         conn.send({"ok": False, "message": str(err),
                    "lineno": _script_lineno(sys.exc_info()), "kind": "business"})
@@ -227,15 +230,12 @@ def _child(conn, code, payload):
     conn.send({"ok": True, "params": text})
 
 
-def run_script(code, inputs, unit, device, devices, timeout=DEFAULT_TIMEOUT):
+def run_script(code, inputs, timeout=DEFAULT_TIMEOUT):
     """
     在子进程里执行一段转换脚本，返回该设备的模板参数
 
     :param code: 脚本文本
-    :param inputs: 统一入参（批次级字段 + 当前单元字段）
-    :param unit: 当前单元
-    :param device: 当前设备行（含 tid、vendor 与四个固定字段）
-    :param devices: 同单元全部设备行，供跨设备推导
+    :param inputs: 该设备的完整入参，见下面 run() 的组装说明
     :param timeout: 墙钟超时（秒）
     :return: dict，该设备的模板参数
     :raises IntentScriptError: 脚本语法错误、执行异常、超时、返回值不合规
@@ -243,12 +243,7 @@ def run_script(code, inputs, unit, device, devices, timeout=DEFAULT_TIMEOUT):
     if not (code or "").strip():
         raise IntentScriptError("该绑定还没有转换脚本", kind="error")
 
-    payload = {
-        "inputs": inputs or {},
-        "unit": unit or {},
-        "device": device or {},
-        "devices": devices or [],
-    }
+    payload = {"inputs": inputs or {}}
     # 只传 JSON 可序列化的数据，确保子进程拿不到任何活对象
     try:
         payload = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
@@ -313,8 +308,18 @@ def validate_script(code):
         return {"ok": False, "errors": [
             {"lineno": None, "message": "无法编译：{}".format(err)}]}
 
-    if "def params" not in text:
+    # 入口必须是单参数 params；四参数是早期约定，已废弃
+    import re as _re
+    m = _re.search(r"^\s*def\s+params\s*\(([^)]*)\)", text, _re.M)
+    if not m:
         return {"ok": False, "errors": [
-            {"lineno": None, "message": "缺少入口函数 params(inputs, unit, device, devices)"}]}
+            {"lineno": None, "message": "缺少入口函数 params(inputs)"}]}
+
+    args = [a.strip() for a in m.group(1).split(",") if a.strip()]
+    if len(args) != 1:
+        return {"ok": False, "errors": [{
+            "lineno": text[:m.start()].count("\n") + 1,
+            "message": "入口函数只能有一个参数 params(inputs)，当前有 {} 个：{}".format(
+                len(args), ", ".join(args))}]}
 
     return {"ok": True, "errors": []}

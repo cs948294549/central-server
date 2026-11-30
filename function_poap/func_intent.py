@@ -277,13 +277,32 @@ def _check_align(device, cfg):
     }
 
 
-def _unit_inputs(batch_inputs, unit):
-    """脚本拿到的 inputs：批次级字段 + 当前单元的字段，单元字段优先"""
+def _device_inputs(batch_inputs, unit, device, prepared):
+    """
+    脚本拿到的 inputs：一个平铺的字典，就是整个意图的入参。
+
+        批次级字段                     ← 批次填一次的那几项
+        当前单元的字段                 ← 单元级入参（不含 devices）
+        _hostname/_sn/_unit_name/_member_id  ← 当前设备
+        tid / vendor                    ← 当前设备用哪份模板、哪个厂商
+        _devices                        ← 同单元全部设备行，供跨设备推导
+
+    单元字段覆盖批次字段；设备标识放在最后，脚本无法用入参覆盖它们。
+    """
     merged = dict(batch_inputs or {})
     for k, v in (unit or {}).items():
-        if k in ("devices",):
+        if k == "devices":
             continue
         merged[k] = v
+    merged.update({
+        "_hostname": device["_hostname"],
+        "_sn": device["_sn"],
+        "_unit_name": device["_unit_name"],
+        "_member_id": device["_member_id"],
+        "tid": device["tid"],
+        "vendor": device["vendor"],
+        "_devices": prepared,
+    })
     return merged
 
 
@@ -336,8 +355,6 @@ def run_intent(data):
                 logs.append("{}：设备行 {} 台，少于意图声明的 {} 台".format(
                     unit_name, len(rows), unit_size))
 
-            merged_inputs = _unit_inputs(batch_inputs, unit)
-
             # 先补齐固定字段，脚本可能要按 devices 做跨设备推导
             prepared = []
             for di, d in enumerate(rows):
@@ -358,7 +375,7 @@ def run_intent(data):
                 })
 
             for d in prepared:
-                err = _run_one(d, merged_inputs, unit, prepared, binding_map,
+                err = _run_one(d, batch_inputs, unit, prepared, binding_map,
                                templates, unit_name, devices, logs)
                 if err:
                     return err
@@ -390,7 +407,7 @@ def run_intent(data):
         return _fail("运行失败: {}".format(err))
 
 
-def _run_one(d, merged_inputs, unit, prepared, binding_map, templates,
+def _run_one(d, batch_inputs, unit, prepared, binding_map, templates,
              unit_name, devices, logs):
     """
     执行一台设备的脚本。成功时把结果塞进 devices 并返回 None；
@@ -417,7 +434,8 @@ def _run_one(d, merged_inputs, unit, prepared, binding_map, templates,
         return _fail("{}：模板 {} 没有 {} 的配置".format(who, tpl["name"], vendor))
 
     try:
-        params = run_script(binding.get("code"), merged_inputs, unit, d, prepared)
+        inputs = _device_inputs(batch_inputs, unit, d, prepared)
+        params = run_script(binding.get("code"), inputs)
     except IntentScriptError as err:
         where = "第 {} 行：".format(err.lineno) if err.lineno else ""
         kind = "业务校验" if err.kind == "business" else "脚本执行"
@@ -443,3 +461,86 @@ def _run_one(d, merged_inputs, unit, prepared, binding_map, templates,
     logs.append("{} -> {} / {}（脚本 v{}）".format(
         who, tpl["name"], vendor, binding.get("version", 1)))
     return None
+
+
+def test_script(data):
+    """
+    单独测试一段转换脚本：给定 inputs，执行脚本并返回结果
+
+    不要求意图已保存，编辑页可以直接测当前编辑框里的脚本。
+    与正式运行的区别只在入口：这里不按设备行选绑定，直接用传进来的脚本。
+
+    :param data: {
+        code: str,              脚本全文
+        inputs: dict,           该设备的完整 inputs
+        tid: str (可选),        用于参数对齐
+        vendor: str (可选),     用于参数对齐
+    }
+    :return: {success, data: {ok, params, align, elapsed_ms}, message}
+    """
+    import time
+
+    started = time.time()
+    try:
+        code = data.get("code")
+        if not (code or "").strip():
+            return _fail("脚本为空")
+
+        check = validate_script(code)
+        if not check["ok"]:
+            errors = []
+            for e in check["errors"]:
+                prefix = "第 {} 行：".format(e["lineno"]) if e.get("lineno") else ""
+                errors.append("{}{}".format(prefix, e["message"]))
+            return {"success": False, "message": "；".join(errors),
+                    "data": {"ok": False, "errors": check["errors"]}}
+
+        inputs = data.get("inputs")
+        if not isinstance(inputs, dict):
+            return _fail("inputs 必须是 JSON 对象")
+
+        try:
+            params = run_script(code, inputs)
+        except IntentScriptError as err:
+            where = "第 {} 行：".format(err.lineno) if err.lineno else ""
+            return {
+                "success": False,
+                "message": "{}{}".format(where, err.message),
+                "data": {
+                    "ok": False,
+                    "kind": err.kind,
+                    "lineno": err.lineno,
+                    "message": err.message,
+                    "elapsed_ms": int((time.time() - started) * 1000),
+                },
+            }
+
+        # 带了 tid/vendor 就顺带用真实模板做参数对齐
+        align = None
+        tid = (data.get("tid") or "").strip()
+        vendor = (data.get("vendor") or "").strip()
+        if tid and vendor:
+            templates = _load_template_configs([tid])
+            cfg = (templates.get(tid) or {}).get("configs", {}).get(vendor)
+            if cfg:
+                align = _check_align({"_hostname": inputs.get("_hostname"),
+                                      "tid": tid, "vendor": vendor,
+                                      "params": params}, cfg)
+            else:
+                align = {"ok": False, "missing": [], "extra": [],
+                         "message": "模板 {} 没有 {} 的配置".format(tid, vendor)}
+
+        return {
+            "success": True,
+            "message": "执行成功",
+            "data": {
+                "ok": True,
+                "params": params,
+                "align": align,
+                "elapsed_ms": int((time.time() - started) * 1000),
+            },
+        }
+
+    except Exception as err:
+        logger.error("测试转换脚本失败: {}".format(err))
+        return _fail("测试失败: {}".format(err))

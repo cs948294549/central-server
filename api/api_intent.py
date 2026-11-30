@@ -9,6 +9,7 @@ from function_poap import (
     get_intent_snapshot_list,
     get_intent_snapshot_detail,
     run_intent,
+    test_script,
 )
 
 # 创建蓝图
@@ -231,6 +232,35 @@ def getSnapshotDetail():
         })
         if not result["success"]:
             return APIResponse.error(message=result["message"])
+        return APIResponse.success(data=result["data"], message=result["message"])
+
+    except Exception as e:
+        return APIResponse.server_error(message="接口异常，异常原因:{}".format(str(e)))
+
+
+@intent_bp.route('/test', methods=['POST'])
+def testScript():
+    """
+    单独测试一段转换脚本：给定 inputs 直接执行，不需要意图已保存
+
+    Body: {
+        code: str,             脚本全文（编辑框里的当前内容）
+        inputs: dict,          该设备的完整 inputs
+        tid: str (可选),       提供后顺带做参数对齐
+        vendor: str (可选)
+    }
+    返回 {ok, params, align, elapsed_ms}；失败时 ok=false 并带 kind / lineno / message。
+    """
+    try:
+        data = request.json or {}
+        if not data.get("code"):
+            return APIResponse.param_error(message="缺少参数 code")
+        if not isinstance(data.get("inputs"), dict):
+            return APIResponse.param_error(message="inputs 必须是 JSON 对象")
+
+        result = test_script(data)
+        if not result["success"]:
+            return APIResponse.error(message=result["message"], data=result.get("data"))
         return APIResponse.success(data=result["data"], message=result["message"])
 
     except Exception as e:
