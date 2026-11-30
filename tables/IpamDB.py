@@ -73,6 +73,10 @@ class IpamDB(mysqldb_netops):
         try:
             data = waf(data)
 
+            # 规范化输入：去掉 IP 和 mask 的前后空格
+            data["ip"] = (data.get("ip") or "").strip()
+            data["mask"] = (data.get("mask") or "").strip()
+
             # 计算起始和结束IP（仅对IPv4）
             if ":" not in data["ip"]:
                 start_ip, end_ip = getstartend(data["ip"], length2netmask(int(data["mask"])))

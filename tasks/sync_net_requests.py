@@ -171,10 +171,7 @@ def collect_gate_nets(gate_data):
 def load_ipam_nets():
     """
     读 ipam_net 建已登记网段索引
-    :return: {(网络地址整型, 前缀长度字符串)} 集合，查询失败返回 "failed"
-
-    索引用 start_ip（网络地址整型）而不是 ip 列：历史数据里 ip 列可能存的是
-    接口地址而非网络地址（add_network_item 之前未归一化），start_ip 是算出来的，口径稳定
+    :return: {(网络地址, 前缀长度)} 集合，查询失败返回 "failed"
     """
     nets = IpamDB().get_network_list({})
     if nets == "failed":
@@ -182,13 +179,12 @@ def load_ipam_nets():
 
     indexed = set()
     for item in nets:
-        start_ip = item.get("start_ip")
-        if not start_ip:
-            continue
-        try:
-            indexed.add((int(start_ip), str(item["mask"])))
-        except (ValueError, KeyError):
-            logger.warning(f"ipam_net 记录无法建索引: {item.get('ip')}/{item.get('mask')}")
+        ip = (item.get("ip") or "").strip()
+        mask = (item.get("mask") or "").strip()
+        if ip and mask:
+            indexed.add((ip, mask))
+
+    logger.info(f"已登记网段索引建立完成，共 {len(indexed)} 条")
     return indexed
 
 
@@ -233,7 +229,8 @@ def sync(gate_data, dry_run=False):
     missing = []
     existed_nets = []
     for net in gate_nets:
-        if (net["start_int"], net["mask"]) in ipam_nets:
+        key = (net["ip"], net["mask"])
+        if key in ipam_nets:
             existed_nets.append({"ip": net["ip"], "mask": net["mask"]})
         else:
             missing.append(net)
