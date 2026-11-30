@@ -48,7 +48,7 @@ tasks:
     # 接口地址每半小时采一遍，跟着采集节奏走；错开整点和半点，避开采集本身
     schedule: "13,43 * * * *"
     description: "采集网关换算成网段后与IPAM网段表比对，缺失的网段生成登记请求"
-    enabled: false
+    enabled: true
   # VPC 网段同步到 IPAM
   - id: sync_vpc_to_ipam
     type: cron
