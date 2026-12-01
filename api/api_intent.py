@@ -57,7 +57,7 @@ def getIntentList():
 @intent_bp.route('/detail', methods=['GET'])
 def getIntentDetail():
     """
-    获取意图详情（含全部绑定与转换脚本）
+    获取意图详情（含绑定清单与转换脚本）
     Query Params:
         iid: str
     """

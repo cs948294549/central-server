@@ -1,6 +1,7 @@
 from tables.IpamDB import IpamDB
 from utils.utils import decorator_checkparams
-from utils.ipaddr import ip2decimalism, getstartend, length2netmask
+from utils.ipaddr import ip2decimalism, decimalism2ip, getstartend, length2netmask
+from bisect import bisect_left, bisect_right
 import logging
 
 logger = logging.getLogger(__name__)
@@ -79,12 +80,12 @@ def get_network_address_tree(data):
     db_ipaddr = IpamDB()
     all_used_ips = db_ipaddr.get_ipaddr_list({})
 
-    # 将IP地址转换为集合，方便快速查找
-    used_ip_set = set()
+    # 排序成有序列表，用二分查找统计区间内已使用IP数量，避免对每个网段全量扫描
+    used_ip_sorted = []
     if all_used_ips != "failed" and isinstance(all_used_ips, list):
-        used_ip_set = set(int(ip["ip_deci"]) for ip in all_used_ips if ip.get("ip_deci"))
+        used_ip_sorted = sorted(set(int(ip["ip_deci"]) for ip in all_used_ips if ip.get("ip_deci")))
 
-    logger.info(f"共查询到 {len(used_ip_set)} 个已使用的IP地址")
+    logger.info(f"共查询到 {len(used_ip_sorted)} 个已使用的IP地址")
 
     # 构建树形结构
     tree_data = sorted(result, key=lambda x: (ip2decimalism(x["ip"]), int(x["mask"])))
@@ -104,7 +105,7 @@ def get_network_address_tree(data):
 
         if total_ips > 0:
             # 统计该范围内已使用的IP数量（排除网络地址start_ip和广播地址end_ip）
-            used_count = sum(1 for ip_deci in used_ip_set if start_ip < ip_deci < end_ip)
+            used_count = bisect_left(used_ip_sorted, end_ip) - bisect_right(used_ip_sorted, start_ip)
             used_per = round((used_count / total_ips) * 100, 2)
             new_item["used_per"] = str(used_per)
             new_item["used_count"] = used_count
@@ -132,7 +133,98 @@ def get_network_address_tree(data):
             if is_child is False:
                 child_array.append(new_item)
 
+    _fill_gaps(tree, used_ip_sorted)
+
     return _merge_folders(tree)
+
+
+def _range_to_cidrs(start, end):
+    """
+    把一段十进制IP范围 [start, end]（含两端）拆成数量最少的标准CIDR网段
+    标准 range-to-CIDR 算法：每一步取「起始地址对齐边界」与「剩余长度」中较小的块
+    """
+    cidrs = []
+    while start <= end:
+        # 起始地址末尾连续0的个数决定了它最多能对齐到多大的块
+        if start == 0:
+            max_size = 32
+        else:
+            max_size = (start & -start).bit_length() - 1
+        # 剩余长度能容纳的最大块
+        while (1 << max_size) > end - start + 1:
+            max_size -= 1
+        mask_len = 32 - max_size
+        cidrs.append((start, start + (1 << max_size) - 1, mask_len))
+        start += (1 << max_size)
+    return cidrs
+
+
+def _make_gap_node(start, end, mask_len, used_ip_sorted):
+    """构造一个空闲网段占位节点，字段结构与正常网段节点保持一致，方便前端复用展示逻辑"""
+    total_ips = end - start - 1
+    used_count = 0
+    if total_ips > 0:
+        used_count = bisect_left(used_ip_sorted, end) - bisect_right(used_ip_sorted, start)
+    used_per = str(round((used_count / total_ips) * 100, 2)) if total_ips > 0 else "0"
+
+    ip_str = decimalism2ip(start)
+    return {
+        "id": "__gap_%s_%s" % (start, end),
+        "is_gap": True,
+        "ip": ip_str,
+        "mask": str(mask_len),
+        "start_ip": str(start),
+        "end_ip": str(end),
+        "start": str(start),
+        "end": str(end),
+        "status": "",
+        "location": "",
+        "isp": "",
+        "role": "空闲",
+        "label": "",
+        "comment": "",
+        "manage_user": "",
+        "gateway": "",
+        "used_per": used_per,
+        "used_count": used_count,
+        "total_ips": max(total_ips, 0),
+        "children": [],
+    }
+
+
+def _fill_gaps(nodes, used_ip_sorted, parent_start=None, parent_end=None):
+    """
+    在同一层级的兄弟节点之间/首尾补齐空闲网段占位，递归处理子节点
+    nodes 必须已按 start 升序排列（建树时 tree_data 已排过序，这里不再重排）
+    parent_start/parent_end 为空表示顶层（无共同父节点），顶层间隙不补
+    """
+    for node in nodes:
+        if node.get("children"):
+            _fill_gaps(node["children"], used_ip_sorted, int(node["start"]), int(node["end"]))
+
+    if parent_start is None or not nodes:
+        return
+
+    gaps = []
+    cursor = parent_start
+    for node in nodes:
+        node_start = int(node["start"])
+        if node_start > cursor:
+            gaps.append((cursor, node_start - 1))
+        cursor = max(cursor, int(node["end"]) + 1)
+    if cursor <= parent_end:
+        gaps.append((cursor, parent_end))
+
+    gap_nodes = []
+    for gap_start, gap_end in gaps:
+        for start, end, mask_len in _range_to_cidrs(gap_start, gap_end):
+            gap_nodes.append((start, _make_gap_node(start, end, mask_len, used_ip_sorted)))
+
+    if not gap_nodes:
+        return
+
+    nodes.extend(node for _, node in gap_nodes)
+    nodes.sort(key=lambda n: int(n["start"]))
 
 
 def _merge_folders(tree):
@@ -385,3 +477,11 @@ def approve_net_requests(data):
         "failed_count": len(failed_items),
         "failed_items": failed_items,
     }
+
+
+if __name__ == '__main__':
+    import time
+    t1 = time.time()
+    aa = get_network_address_tree({})
+    print(aa)
+    print(time.time() - t1)

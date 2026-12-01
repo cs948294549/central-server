@@ -41,7 +41,7 @@ def get_intent_list(data):
 
 def get_intent_detail(data):
     """
-    获取意图详情（含全部绑定与脚本）
+    获取意图详情（含绑定清单与转换脚本）
     :param data: {iid}
     """
     try:

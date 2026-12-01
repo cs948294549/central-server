@@ -193,7 +193,6 @@ class IntentDB(mysqldb_netops):
         bindings = []
         for b_row in self.cursor.fetchall():
             item = dict(zip(b_fields, b_row))
-            item["code"] = item["code"] or ""
             bindings.append(item)
         return bindings
 
@@ -212,6 +211,8 @@ class IntentDB(mysqldb_netops):
         :return: {iid, code_version, bindings: [...], created: bool} 或 "failed"
         """
         try:
+            # code 是脚本源码，不能让 waf 转义引号，先取原始值
+            code = data.get("code") or ""
             data = waf(data)
             if not data.get("iid") or not data.get("name"):
                 logger.error("IntentDB saveIntent 参数不足: iid, name")
@@ -228,7 +229,6 @@ class IntentDB(mysqldb_netops):
             tags_json = json.dumps(data.get("tags", []), ensure_ascii=False)
             schema_json = json.dumps(data.get("input_schema", []), ensure_ascii=False)
             tests_json = json.dumps(data.get("test_inputs", []), ensure_ascii=False)
-            code = data.get("code") or ""
 
             if exists:
                 old_code = row[0] or ""
