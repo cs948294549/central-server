@@ -529,7 +529,7 @@ def transform(inputs):
 | 接口 | `backend api/api_intent.py` | 8 个接口，蓝图 `/intent` |
 | 业务 | `backend function_poap/func_intent.py` | 保存校验、逐台执行、参数对齐 |
 | 执行 | `backend function_poap/intent_runner.py` | 转换脚本的子进程执行器 |
-| 数据 | `backend tables/IntentDB.py` | 三张表的读写，见 `scripts/intent.sql` |
+| 数据 | `backend tables/IntentDB.py` | 三张表的读写，见 `scripts/db_create.sql` |
 
 配置预览复用 `/poap/template/render`，所以参数名、过滤器、模板语法的问题在运行结果里能立刻暴露。
 
@@ -556,7 +556,7 @@ def transform(inputs):
 2. ~~写出 rsw 上线意图的入参清单和转换逻辑~~：前端页面里已按此结构实现。
 3. ~~意图管理页与试运行~~：`poap_intent.vue`，含基本信息和入参、绑定、脚本、历史版本、试运行。
 4. ~~转换脚本执行器~~：子进程 + 超时 + 受限内置，见 `intent_runner.py` 文件头说明。
-5. ~~建表与意图定义的 CRUD~~：`scripts/intent.sql`、`tables/IntentDB.py`。
+5. ~~建表与意图定义的 CRUD~~：`scripts/db_create.sql`、`tables/IntentDB.py`。
 6. ~~接通 `/intent/run`~~：按设备行 `(tid, vendor)` 选脚本逐台执行。
 7. 意图使用向导：把试运行扩展成完整的上线流程，或并入现有配置向导。
 8. 回归工具：样例入参重跑、引用某模板的意图反查（`GET /intent/list?tid=` 已支持）。

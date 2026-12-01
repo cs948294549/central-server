@@ -8,10 +8,10 @@ logger = logging.getLogger(__name__)
 
 '''
 意图规划数据库操作
-对应表：intent（意图主表，含统一入参）
-       + intent_binding（模板 × 厂商 × 转换脚本，一行一个绑定）
-       + intent_binding_snapshot（脚本版本快照，只查看不回滚）
-建表见 scripts/intent.sql
+对应表：intent（意图主表，含统一入参与意图级转换脚本）
+       + intent_binding（模板 × 厂商清单，声明下发顺序与模式）
+       + intent_snapshot（脚本版本快照，只查看不回滚）
+建表见 scripts/db_create.sql
 
 SQL 一律参数化，连接在 finally 中关闭，每个实例只能调用一次方法。
 '''
@@ -77,10 +77,10 @@ class IntentDB(mysqldb_netops):
             total = self.cursor.fetchone()[0]
 
             fields = ["id", "iid", "name", "arch_type", "description", "tags",
-                      "is_active", "unit_size", "created_by", "updated_by",
+                      "is_active", "code_version", "created_by", "updated_by",
                       "created_at", "updated_at"]
             list_sql = '''SELECT DISTINCT i.id, i.iid, i.name, i.arch_type, i.description, i.tags,
-                                 i.is_active, i.unit_size, i.created_by, i.updated_by,
+                                 i.is_active, i.code_version, i.created_by, i.updated_by,
                                  i.created_at, i.updated_at
                           FROM intent i
                           {} WHERE {}
@@ -100,17 +100,17 @@ class IntentDB(mysqldb_netops):
                 iids = [item["iid"] for item in result_list]
                 holders = ", ".join(["%s"] * len(iids))
 
-                # 绑定概要：列表页只要模板、厂商、模式、顺序、版本，不要脚本全文
+                # 绑定概要：列表页只要模板、厂商、模式、顺序，不要脚本全文
                 self.cursor.execute(
-                    '''SELECT iid, tid, vendor, mode, sort_order, version
+                    '''SELECT iid, tid, vendor, mode, sort_order
                        FROM intent_binding WHERE iid IN ({})
                        ORDER BY sort_order, tid, vendor'''.format(holders),
                     tuple(iids))
                 binding_map = {}
-                for iid, b_tid, vendor, mode, sort_order, version in self.cursor.fetchall():
+                for iid, b_tid, vendor, mode, sort_order in self.cursor.fetchall():
                     binding_map.setdefault(iid, []).append({
                         "tid": b_tid, "vendor": vendor, "mode": mode,
-                        "order": sort_order, "version": version
+                        "order": sort_order
                     })
 
                 # 入参数量单独取，避免把 input_schema 全文带进列表
@@ -162,11 +162,11 @@ class IntentDB(mysqldb_netops):
         :return: 字典 或 None
         """
         fields = ["id", "iid", "name", "arch_type", "description", "tags", "is_active",
-                  "unit_size", "input_schema", "test_inputs",
+                  "code", "code_version", "input_schema", "test_inputs",
                   "created_by", "updated_by", "created_at", "updated_at"]
         self.cursor.execute(
             '''SELECT id, iid, name, arch_type, description, tags, is_active,
-                      unit_size, input_schema, test_inputs,
+                      code, code_version, input_schema, test_inputs,
                       created_by, updated_by, created_at, updated_at
                FROM intent WHERE iid = %s''', (iid,))
         row = self.cursor.fetchone()
@@ -175,6 +175,8 @@ class IntentDB(mysqldb_netops):
 
         detail = dict(zip(fields, row))
         detail["tags"] = _loads(detail["tags"], [])
+        detail["code"] = detail["code"] or ""
+        detail["code_version"] = int(detail["code_version"] or 1)
         detail["input_schema"] = _loads(detail["input_schema"], [])
         detail["test_inputs"] = _loads(detail["test_inputs"], [])
         detail["bindings"] = self._fetchBindings(iid)
@@ -182,11 +184,10 @@ class IntentDB(mysqldb_netops):
 
     def _fetchBindings(self, iid):
         """查某意图的全部绑定（内部方法，不关连接）"""
-        b_fields = ["id", "tid", "vendor", "mode", "order", "code",
-                    "version", "created_at", "updated_at"]
+        b_fields = ["id", "tid", "vendor", "mode", "order", "created_at", "updated_at"]
         self.cursor.execute(
-            '''SELECT id, tid, vendor, mode, sort_order, code,
-                      version, created_at, updated_at
+            '''SELECT id, tid, vendor, mode, sort_order,
+                      created_at, updated_at
                FROM intent_binding WHERE iid = %s
                ORDER BY sort_order, tid, vendor''', (iid,))
         bindings = []
@@ -200,16 +201,15 @@ class IntentDB(mysqldb_netops):
         """
         新建或更新意图（按 iid upsert），主表与绑定在同一事务内完成。
 
-        绑定按 (tid, vendor) 对账：
-            - 新增的插入，version 从 1 开始
-            - 内容（code / mode / sort_order）有变化的更新并 version + 1，同时写快照
-            - 内容没变的只刷新 updated_at，不升版本、不写快照
-            - 提交里不再出现的绑定删除（快照保留）
+        意图只有一段转换脚本：code 有变化时 code_version + 1 并写快照，
+        没变化只刷新 updated_at。绑定只存模板/厂商/模式/顺序，不参与版本。
 
-        :param data: {iid, name, arch_type, description, tags, is_active, unit_size,
-                      input_schema, test_inputs, updated_by, change_summary,
-                      bindings: [{tid, vendor, mode, order, code}]}
-        :return: {iid, bindings: [...], created: bool} 或 "failed"
+        绑定按 (tid, vendor) 对账：新增插入，有变化的更新，不再出现的删除。
+
+        :param data: {iid, name, arch_type, description, tags, is_active,
+                      code, input_schema, test_inputs, updated_by, change_summary,
+                      bindings: [{tid, vendor, mode, order}]}
+        :return: {iid, code_version, bindings: [...], created: bool} 或 "failed"
         """
         try:
             data = waf(data)
@@ -221,38 +221,50 @@ class IntentDB(mysqldb_netops):
             timestamp = str(int(time.time()))
             who = data.get("updated_by", "")
 
-            self.cursor.execute("SELECT iid FROM intent WHERE iid = %s", (iid,))
-            exists = self.cursor.fetchone() is not None
+            self.cursor.execute("SELECT code, code_version FROM intent WHERE iid = %s", (iid,))
+            row = self.cursor.fetchone()
+            exists = row is not None
 
             tags_json = json.dumps(data.get("tags", []), ensure_ascii=False)
             schema_json = json.dumps(data.get("input_schema", []), ensure_ascii=False)
             tests_json = json.dumps(data.get("test_inputs", []), ensure_ascii=False)
+            code = data.get("code") or ""
 
             if exists:
+                old_code = row[0] or ""
+                old_version = int(row[1] or 1)
+                version = old_version + 1 if code != old_code else old_version
                 self.cursor.execute(
                     '''UPDATE intent SET name = %s, arch_type = %s, description = %s,
-                              tags = %s, is_active = %s, unit_size = %s,
+                              tags = %s, is_active = %s, code = %s, code_version = %s,
                               input_schema = %s, test_inputs = %s,
                               updated_by = %s, updated_at = %s
                        WHERE iid = %s''',
                     (data["name"], data.get("arch_type", ""), data.get("description", ""),
-                     tags_json, int(data.get("is_active", 1)), int(data.get("unit_size", 1)),
+                     tags_json, int(data.get("is_active", 1)), code, version,
                      schema_json, tests_json, who, timestamp, iid))
+                if version != old_version:
+                    self._saveSnapshot(iid, version, code,
+                                       data.get("change_summary", ""), who, timestamp)
             else:
                 self.cursor.execute(
                     '''INSERT INTO intent
-                       (iid, name, arch_type, description, tags, is_active, unit_size,
-                        input_schema, test_inputs, created_by, updated_by, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+                       (iid, name, arch_type, description, tags, is_active,
+                        code, code_version, input_schema, test_inputs,
+                        created_by, updated_by, created_at, updated_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s)''',
                     (iid, data["name"], data.get("arch_type", ""), data.get("description", ""),
-                     tags_json, int(data.get("is_active", 1)), int(data.get("unit_size", 1)),
-                     schema_json, tests_json, who, who, timestamp, timestamp))
+                     tags_json, int(data.get("is_active", 1)),
+                     code, schema_json, tests_json, who, who, timestamp, timestamp))
+                self._saveSnapshot(iid, 1, code,
+                                   data.get("change_summary", "") or "新建意图", who, timestamp)
 
-            self._syncBindings(iid, data.get("bindings") or [], who, timestamp,
-                               data.get("change_summary", ""))
+            self._syncBindings(iid, data.get("bindings") or [], timestamp)
 
             self.conn.commit()
-            return {"iid": iid, "created": not exists, "bindings": self._fetchBindings(iid)}
+            return {"iid": iid, "created": not exists,
+                    "code_version": 1 if not exists else version,
+                    "bindings": self._fetchBindings(iid)}
 
         except Exception as err:
             self.conn.rollback()
@@ -262,19 +274,17 @@ class IntentDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
-    def _syncBindings(self, iid, bindings, who, timestamp, change_summary=""):
+    def _syncBindings(self, iid, bindings, timestamp):
         """
         绑定对账（内部方法，不提交不关连接，异常向上冒泡由调用方回滚）
+        绑定只声明模板/厂商/模式/顺序，脚本在意图主表上，不参与绑定版本。
         """
         self.cursor.execute(
-            "SELECT tid, vendor, mode, sort_order, code, version FROM intent_binding WHERE iid = %s",
+            "SELECT tid, vendor, mode, sort_order FROM intent_binding WHERE iid = %s",
             (iid,))
         current = {}
-        for tid, vendor, mode, sort_order, code, version in self.cursor.fetchall():
-            current[(tid, vendor)] = {
-                "mode": mode, "sort_order": sort_order,
-                "code": code or "", "version": version
-            }
+        for tid, vendor, mode, sort_order in self.cursor.fetchall():
+            current[(tid, vendor)] = {"mode": mode, "sort_order": sort_order}
 
         submitted = set()
         for b in bindings:
@@ -288,7 +298,6 @@ class IntentDB(mysqldb_netops):
                 raise ValueError("绑定重复：{} / {}".format(tid, vendor))
             submitted.add(key)
 
-            code = b.get("code") or ""
             mode = b.get("mode") or "create"
             # 前端字段名是 order，落库列名是 sort_order
             sort_order = int(b.get("order", b.get("sort_order", 10)) or 10)
@@ -297,31 +306,22 @@ class IntentDB(mysqldb_netops):
             if not old:
                 self.cursor.execute(
                     '''INSERT INTO intent_binding
-                       (iid, tid, vendor, mode, sort_order, code, version, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s)''',
-                    (iid, tid, vendor, mode, sort_order, code, timestamp, timestamp))
-                self._saveSnapshot(iid, tid, vendor, 1, code, mode, sort_order,
-                                   change_summary or "新建绑定", who, timestamp)
+                       (iid, tid, vendor, mode, sort_order, created_at, updated_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s)''',
+                    (iid, tid, vendor, mode, sort_order, timestamp, timestamp))
                 continue
 
-            changed = (old["code"] != code or old["mode"] != mode
-                       or int(old["sort_order"]) != sort_order)
-            if not changed:
+            if old["mode"] != mode or int(old["sort_order"]) != sort_order:
+                self.cursor.execute(
+                    '''UPDATE intent_binding SET mode = %s, sort_order = %s, updated_at = %s
+                       WHERE iid = %s AND tid = %s AND vendor = %s''',
+                    (mode, sort_order, timestamp, iid, tid, vendor))
+            else:
                 self.cursor.execute(
                     "UPDATE intent_binding SET updated_at = %s WHERE iid = %s AND tid = %s AND vendor = %s",
                     (timestamp, iid, tid, vendor))
-                continue
 
-            version = int(old["version"]) + 1
-            self.cursor.execute(
-                '''UPDATE intent_binding
-                   SET mode = %s, sort_order = %s, code = %s, version = %s, updated_at = %s
-                   WHERE iid = %s AND tid = %s AND vendor = %s''',
-                (mode, sort_order, code, version, timestamp, iid, tid, vendor))
-            self._saveSnapshot(iid, tid, vendor, version, code, mode, sort_order,
-                               change_summary or "修改脚本", who, timestamp)
-
-        # 提交里不再出现的绑定删除；快照留着，历史不丢
+        # 提交里不再出现的绑定删除
         for (tid, vendor) in current.keys():
             if (tid, vendor) not in submitted:
                 self.cursor.execute(
@@ -358,7 +358,7 @@ class IntentDB(mysqldb_netops):
     def duplicateIntent(self, data):
         """
         复制意图（读源意图 + 以新 iid 写入，同一连接内完成）
-        绑定一起复制，脚本版本重置为 1，不复制历史快照
+        绑定与转换脚本一起复制，脚本版本重置为 1，不复制历史快照
         :param data: {iid（源意图）, new_iid, created_by?}
         :return: {iid: new_iid} 或 "failed"
         """
@@ -376,30 +376,31 @@ class IntentDB(mysqldb_netops):
             new_iid = data["new_iid"]
             who = data.get("created_by", "")
             timestamp = str(int(time.time()))
+            code = source.get("code") or ""
 
             self.cursor.execute(
                 '''INSERT INTO intent
-                   (iid, name, arch_type, description, tags, is_active, unit_size,
-                    input_schema, test_inputs, created_by, updated_by, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
+                   (iid, name, arch_type, description, tags, is_active,
+                    code, code_version, input_schema, test_inputs,
+                    created_by, updated_by, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s)''',
                 (new_iid, source["name"] + "_copy", source["arch_type"],
                  source["description"] or "",
                  json.dumps(source["tags"], ensure_ascii=False),
-                 int(source["is_active"]), int(source["unit_size"]),
+                 int(source["is_active"]), code,
                  json.dumps(source["input_schema"], ensure_ascii=False),
                  json.dumps(source["test_inputs"], ensure_ascii=False),
                  who, who, timestamp, timestamp))
+            self._saveSnapshot(new_iid, 1, code,
+                               "复制自 {}".format(data["iid"]), who, timestamp)
 
             for b in source["bindings"]:
                 self.cursor.execute(
                     '''INSERT INTO intent_binding
-                       (iid, tid, vendor, mode, sort_order, code, version, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, 1, %s, %s)''',
+                       (iid, tid, vendor, mode, sort_order, created_at, updated_at)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s)''',
                     (new_iid, b["tid"], b["vendor"], b["mode"], int(b["order"]),
-                     b["code"], timestamp, timestamp))
-                self._saveSnapshot(new_iid, b["tid"], b["vendor"], 1, b["code"],
-                                   b["mode"], int(b["order"]),
-                                   "复制自 {}".format(data["iid"]), who, timestamp)
+                     timestamp, timestamp))
 
             self.conn.commit()
             return {"iid": new_iid}
@@ -412,40 +413,35 @@ class IntentDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
-    # ==================== 版本快照 ====================
+    # ==================== 脚本版本快照 ====================
 
-    def _saveSnapshot(self, iid, tid, vendor, version, code, mode, sort_order,
-                      change_summary, who, timestamp):
-        """写入脚本快照（内部方法，不提交不关连接）"""
+    def _saveSnapshot(self, iid, version, code, change_summary, who, timestamp):
+        """写入意图级脚本快照（内部方法，不提交不关连接）"""
         self.cursor.execute(
-            '''INSERT INTO intent_binding_snapshot
-               (iid, tid, vendor, version, code, mode, sort_order,
-                change_summary, updated_by, updated_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)''',
-            (iid, tid, vendor, version, code, mode, sort_order,
-             change_summary, who, timestamp))
+            '''INSERT INTO intent_snapshot
+               (iid, version, code, change_summary, updated_by, updated_at)
+               VALUES (%s, %s, %s, %s, %s, %s)''',
+            (iid, version, code, change_summary, who, timestamp))
 
     def getSnapshotList(self, data):
         """
-        某条绑定的脚本版本列表（版本倒序，不含脚本全文）
-        :param data: {iid, tid, vendor}
+        意图转换脚本的版本列表（版本倒序，不含脚本全文）
+        :param data: {iid}
         :return: [...] 或 "failed"
         """
         try:
             data = waf(data)
-            if not data.get("iid") or not data.get("tid") or not data.get("vendor"):
-                logger.error("IntentDB getSnapshotList 参数不足: iid, tid, vendor")
+            if not data.get("iid"):
+                logger.error("IntentDB getSnapshotList 参数不足: iid")
                 return "failed"
 
-            fields = ["iid", "tid", "vendor", "version", "mode", "sort_order",
-                      "change_summary", "updated_by", "updated_at"]
+            fields = ["iid", "version", "change_summary", "updated_by", "updated_at"]
             self.cursor.execute(
-                '''SELECT iid, tid, vendor, version, mode, sort_order,
-                          change_summary, updated_by, updated_at
-                   FROM intent_binding_snapshot
-                   WHERE iid = %s AND tid = %s AND vendor = %s
+                '''SELECT iid, version, change_summary, updated_by, updated_at
+                   FROM intent_snapshot
+                   WHERE iid = %s
                    ORDER BY version DESC''',
-                (data["iid"], data["tid"], data["vendor"]))
+                (data["iid"],))
 
             return [dict(zip(fields, row)) for row in self.cursor.fetchall()]
 
@@ -459,24 +455,21 @@ class IntentDB(mysqldb_netops):
     def getSnapshot(self, data):
         """
         指定版本的脚本快照详情
-        :param data: {iid, tid, vendor, version}
+        :param data: {iid, version}
         :return: {...} 或 "failed"
         """
         try:
             data = waf(data)
-            if (not data.get("iid") or not data.get("tid")
-                    or not data.get("vendor") or data.get("version") is None):
-                logger.error("IntentDB getSnapshot 参数不足: iid, tid, vendor, version")
+            if not data.get("iid") or data.get("version") is None:
+                logger.error("IntentDB getSnapshot 参数不足: iid, version")
                 return "failed"
 
-            fields = ["iid", "tid", "vendor", "version", "code", "mode", "sort_order",
-                      "change_summary", "updated_by", "updated_at"]
+            fields = ["iid", "version", "code", "change_summary", "updated_by", "updated_at"]
             self.cursor.execute(
-                '''SELECT iid, tid, vendor, version, code, mode, sort_order,
-                          change_summary, updated_by, updated_at
-                   FROM intent_binding_snapshot
-                   WHERE iid = %s AND tid = %s AND vendor = %s AND version = %s''',
-                (data["iid"], data["tid"], data["vendor"], int(data["version"])))
+                '''SELECT iid, version, code, change_summary, updated_by, updated_at
+                   FROM intent_snapshot
+                   WHERE iid = %s AND version = %s''',
+                (data["iid"], int(data["version"])))
 
             row = self.cursor.fetchone()
             if not row:

@@ -4,8 +4,11 @@ api 层只调这里的函数，不直接碰 tables.IntentDB
 
 职责分三块：
     - 意图定义的增删改查（委托给 IntentDB）
-    - 保存前的校验：入参 key 唯一、绑定 (tid, vendor) 唯一且厂商在模板内、脚本能编译
-    - 运行：按设备行的 (tid, vendor) 选中脚本逐台执行，再对照模板参数清单做对齐检查
+    - 保存前的校验：入参 key 唯一、绑定 (tid, vendor) 唯一且厂商在模板内、转换脚本能编译
+    - 运行：执行一次意图级转换脚本，按返回的 "ip|tid|vendor" 索引逐条对齐并渲染
+
+一个意图只有一段转换脚本：入参是平铺的参数表，输出是按 (设备IP, 模板, 厂商) 索引的
+模板参数字典，一个索引产出一份配置。绑定只声明可用的模板/厂商与下发顺序、模式。
 """
 import logging
 
@@ -15,9 +18,6 @@ from function_poap.intent_runner import run_script, validate_script, IntentScrip
 from function_poap.jinja_template import extract_params
 
 logger = logging.getLogger(__name__)
-
-# 设备行上的保留字段，脚本返回的参数里不允许出现同名 key
-RESERVED_KEYS = ("_hostname", "_sn", "_unit_name", "_member_id")
 
 
 def _fail(message):
@@ -83,10 +83,6 @@ def _validate_intent(data, templates):
     if not data.get("name"):
         errors.append("意图名称不能为空")
 
-    unit_size = int(data.get("unit_size", 1) or 1)
-    if unit_size < 1:
-        errors.append("单元设备数至少为 1")
-
     seen_key = set()
     for idx, p in enumerate(data.get("input_schema") or []):
         key = (p.get("key") or "").strip()
@@ -96,10 +92,6 @@ def _validate_intent(data, templates):
         if key in seen_key:
             errors.append("入参 key 重复：{}".format(key))
         seen_key.add(key)
-        if key in RESERVED_KEYS:
-            errors.append("入参 key 不能用保留名：{}".format(key))
-        if (p.get("scope") or "unit") not in ("batch", "unit"):
-            errors.append("入参 {} 的作用域只能是 batch 或 unit".format(key))
 
     bindings = data.get("bindings") or []
     if not bindings:
@@ -127,11 +119,11 @@ def _validate_intent(data, templates):
             errors.append("绑定重复：{}".format(label))
         seen_combo.add(combo)
 
-        check = validate_script(b.get("code"))
-        if not check["ok"]:
-            for e in check["errors"]:
-                prefix = "第 {} 行：".format(e["lineno"]) if e.get("lineno") else ""
-                errors.append("绑定 {} 的脚本有问题：{}{}".format(label, prefix, e["message"]))
+    check = validate_script(data.get("code"))
+    if not check["ok"]:
+        for e in check["errors"]:
+            prefix = "第 {} 行：".format(e["lineno"]) if e.get("lineno") else ""
+            errors.append("转换脚本有问题：{}{}".format(prefix, e["message"]))
 
     return errors
 
@@ -190,10 +182,10 @@ def duplicate_intent(data):
 
 
 def get_snapshot_list(data):
-    """某条绑定的脚本版本列表"""
+    """意图转换脚本的版本列表"""
     try:
-        if not data.get("iid") or not data.get("tid") or not data.get("vendor"):
-            return _fail("缺少参数 iid、tid 或 vendor")
+        if not data.get("iid"):
+            return _fail("缺少参数 iid")
 
         result = IntentDB().getSnapshotList(data)
         if result == "failed":
@@ -207,9 +199,8 @@ def get_snapshot_list(data):
 def get_snapshot_detail(data):
     """指定版本的脚本快照"""
     try:
-        if (not data.get("iid") or not data.get("tid")
-                or not data.get("vendor") or data.get("version") is None):
-            return _fail("缺少参数 iid、tid、vendor 或 version")
+        if not data.get("iid") or data.get("version") is None:
+            return _fail("缺少参数 iid 或 version")
 
         result = IntentDB().getSnapshot(data)
         if result == "failed":
@@ -267,7 +258,7 @@ def _check_align(device, cfg):
     extra = sorted([k for k in params.keys() if k not in need])
 
     return {
-        "hostname": device.get("_hostname"),
+        "ip": device.get("_ip"),
         "tid": device.get("tid"),
         "vendor": device.get("vendor"),
         "ok": not missing,
@@ -277,42 +268,31 @@ def _check_align(device, cfg):
     }
 
 
-def _device_inputs(batch_inputs, unit, device, prepared):
-    """
-    脚本拿到的 inputs：一个平铺的字典，就是整个意图的入参。
+def _parse_index(key):
+    """索引格式：设备IP|模板tid|厂商，任一段为空视为非法"""
+    parts = str(key or "").split("|")
+    if len(parts) != 3:
+        return None
+    ip, tid, vendor = [x.strip() for x in parts]
+    if not ip or not tid or not vendor:
+        return None
+    return ip, tid, vendor
 
-        批次级字段                     ← 批次填一次的那几项
-        当前单元的字段                 ← 单元级入参（不含 devices）
-        _hostname/_sn/_unit_name/_member_id  ← 当前设备
-        tid / vendor                    ← 当前设备用哪份模板、哪个厂商
-        _devices                        ← 同单元全部设备行，供跨设备推导
 
-    单元字段覆盖批次字段；设备标识放在最后，脚本无法用入参覆盖它们。
-    """
-    merged = dict(batch_inputs or {})
-    for k, v in (unit or {}).items():
-        if k == "devices":
-            continue
-        merged[k] = v
-    merged.update({
-        "_hostname": device["_hostname"],
-        "_sn": device["_sn"],
-        "_unit_name": device["_unit_name"],
-        "_member_id": device["_member_id"],
-        "tid": device["tid"],
-        "vendor": device["vendor"],
-        "_devices": prepared,
-    })
-    return merged
+def _bindings_map(definition):
+    return {(b.get("tid"), b.get("vendor")): b for b in (definition.get("bindings") or [])}
 
 
 def run_intent(data):
     """
-    运行意图：入参 -> 逐台执行绑定脚本 -> 设备意图 + 对齐结果
+    运行意图：执行一次意图级转换脚本，按返回的 "ip|tid|vendor" 索引生成设备意图
 
-    :param data: {iid 或 def, inputs: {批次级字段..., units: [{_unit_name, 单元字段..., devices: [...]}]}}
-    :return: {success, data: {devices, logs, align}, message}
+    :param data: {iid 或 def, inputs: {平铺参数表}}
+    :return: {success, data: {devices, logs, align, elapsed_ms}, message}
     """
+    import time
+
+    started = time.time()
     try:
         # 编辑页试运行可以直接传未保存的定义
         definition = data.get("def")
@@ -327,156 +307,89 @@ def run_intent(data):
         bindings = definition.get("bindings") or []
         if not bindings:
             return _fail("该意图还没有绑定任何模板")
+        if not (definition.get("code") or "").strip():
+            return _fail("该意图还没有转换脚本")
 
-        binding_map = {}
-        for b in bindings:
-            binding_map[(b.get("tid"), b.get("vendor"))] = b
-
+        binding_map = _bindings_map(definition)
         templates = _load_template_configs(sorted({b.get("tid") for b in bindings if b.get("tid")}))
 
-        inputs = data.get("inputs") or {}
-        units = inputs.get("units") or []
-        if not units:
-            return _fail("至少需要一个单元")
+        inputs = data.get("inputs")
+        if not isinstance(inputs, dict):
+            return _fail("inputs 必须是 JSON 对象")
 
-        batch_inputs = {k: v for k, v in inputs.items() if k != "units"}
-        unit_size = int(definition.get("unit_size", 1) or 1)
+        try:
+            result = run_script(definition["code"], inputs)
+        except IntentScriptError as err:
+            where = "第 {} 行：".format(err.lineno) if err.lineno else ""
+            kind = "业务校验" if err.kind == "business" else "脚本执行"
+            return _fail("{}失败：{}{}".format(kind, where, err.message))
+
+        if not isinstance(result, dict):
+            return _fail("转换脚本必须返回字典：{ip|tid|vendor: 模板参数}")
+        if not result:
+            return _fail("转换脚本返回为空，没有可生成的设备")
 
         devices = []
-        logs = []
-        seen_host = set()
-
-        for gi, unit in enumerate(units):
-            unit_name = (unit.get("_unit_name") or "单元 {}".format(gi + 1)).strip()
-            rows = unit.get("devices") or []
-            if not rows:
-                return _fail("{} 没有设备行".format(unit_name))
-            if len(rows) < unit_size:
-                logs.append("{}：设备行 {} 台，少于意图声明的 {} 台".format(
-                    unit_name, len(rows), unit_size))
-
-            # 先补齐固定字段，脚本可能要按 devices 做跨设备推导
-            prepared = []
-            for di, d in enumerate(rows):
-                hostname = str(d.get("_hostname") or "").strip()
-                member_id = d.get("_member_id", di + 1)
-                if not hostname:
-                    return _fail("{} 第 {} 台设备缺少主机名".format(unit_name, di + 1))
-                if hostname in seen_host:
-                    return _fail("主机名重复：{}".format(hostname))
-                seen_host.add(hostname)
-                prepared.append({
-                    "_hostname": hostname,
-                    "_sn": str(d.get("_sn") or "").strip(),
-                    "_unit_name": unit_name,
-                    "_member_id": member_id,
-                    "tid": (d.get("tid") or "").strip(),
-                    "vendor": (d.get("vendor") or "").strip(),
-                })
-
-            for d in prepared:
-                err = _run_one(d, batch_inputs, unit, prepared, binding_map,
-                               templates, unit_name, devices, logs)
-                if err:
-                    return err
-
-        logs.append("共生成 {} 台设备意图".format(len(devices)))
-
         align = []
-        for d in devices:
-            tpl = templates.get(d["tid"])
-            cfg = (tpl or {}).get("configs", {}).get(d["vendor"])
+        logs = []
+        for key, params in result.items():
+            parsed = _parse_index(key)
+            if not parsed:
+                return _fail("索引格式应为 ip|tid|vendor：{}".format(key))
+            ip, tid, vendor = parsed
+            if not isinstance(params, dict):
+                return _fail("{} 的参数必须是字典".format(key))
+
+            binding = binding_map.get((tid, vendor))
+            if not binding:
+                return _fail("{}：没有 {} / {} 的模板绑定".format(key, tid, vendor))
+            tpl = templates.get(tid)
+            if not tpl:
+                return _fail("{}：绑定的模板 {} 不存在".format(key, tid))
+            if not tpl.get("is_active", 1):
+                return _fail("{}：模板 {} 已停用".format(key, tpl["name"]))
+            cfg = (tpl.get("configs") or {}).get(vendor)
             if not cfg:
-                align.append({
-                    "hostname": d["_hostname"], "tid": d["tid"], "vendor": d["vendor"],
-                    "ok": False, "missing": [], "extra": [],
-                    "message": "模板 {} 没有 {} 的配置".format(d["tid"], d["vendor"]),
-                })
-            else:
-                align.append(_check_align(d, cfg))
+                return _fail("{}：模板 {} 没有 {} 的配置".format(key, tpl["name"], vendor))
+
+            device = {
+                "_ip": ip,
+                "tid": tid,
+                "vendor": vendor,
+                "mode": binding.get("mode") or "create",
+                "order": int(binding.get("order", binding.get("sort_order", 10)) or 10),
+                "params": params,
+            }
+            devices.append(device)
+            align.append(_check_align(device, cfg))
+            logs.append("{} -> {} / {}".format(ip, tpl["name"], vendor))
 
         # 按下发顺序排好，前端直接按这个顺序分批
-        devices.sort(key=lambda x: (x.get("order", 99), x.get("_unit_name", ""),
-                                    x.get("_member_id", 0)))
+        devices.sort(key=lambda x: (x.get("order", 99), x["_ip"]))
+        logs.append("共生成 {} 份设备配置（{} 个索引）".format(len(devices), len(result)))
 
         return {"success": True, "message": "生成成功",
-                "data": {"devices": devices, "logs": logs, "align": align}}
+                "data": {"devices": devices, "logs": logs, "align": align,
+                         "elapsed_ms": int((time.time() - started) * 1000)}}
 
     except Exception as err:
         logger.error("运行意图失败: {}".format(err))
         return _fail("运行失败: {}".format(err))
 
 
-def _run_one(d, batch_inputs, unit, prepared, binding_map, templates,
-             unit_name, devices, logs):
-    """
-    执行一台设备的脚本。成功时把结果塞进 devices 并返回 None；
-    失败时返回给 api 层的错误字典，错误信息带足定位信息。
-    """
-    who = "{} {}".format(unit_name, d["_hostname"])
-    tid, vendor = d["tid"], d["vendor"]
-
-    if not tid or not vendor:
-        return _fail("{}：未选择模板或厂商".format(who))
-
-    binding = binding_map.get((tid, vendor))
-    if not binding:
-        combos = "、".join(sorted(
-            "{}/{}".format(k[0], k[1]) for k in binding_map.keys()))
-        return _fail("{}：没有 {} / {} 的绑定脚本，已有绑定：{}".format(who, tid, vendor, combos))
-
-    tpl = templates.get(tid)
-    if not tpl:
-        return _fail("{}：绑定的模板 {} 不存在".format(who, tid))
-    if not tpl.get("is_active", 1):
-        return _fail("{}：模板 {} 已停用".format(who, tpl["name"]))
-    if vendor not in (tpl.get("configs") or {}):
-        return _fail("{}：模板 {} 没有 {} 的配置".format(who, tpl["name"], vendor))
-
-    try:
-        inputs = _device_inputs(batch_inputs, unit, d, prepared)
-        params = run_script(binding.get("code"), inputs)
-    except IntentScriptError as err:
-        where = "第 {} 行：".format(err.lineno) if err.lineno else ""
-        kind = "业务校验" if err.kind == "business" else "脚本执行"
-        return _fail("{}：{}失败（{} / {}）{}{}".format(
-            who, kind, tpl["name"], vendor, where, err.message))
-
-    bad = [k for k in RESERVED_KEYS if k in params]
-    if bad:
-        return _fail("{}：脚本返回的参数不能包含保留字段 {}（{} / {}）".format(
-            who, "、".join(bad), tpl["name"], vendor))
-
-    devices.append({
-        "_hostname": d["_hostname"],
-        "_sn": d["_sn"],
-        "_unit_name": d["_unit_name"],
-        "_member_id": d["_member_id"],
-        "tid": tid,
-        "vendor": vendor,
-        "mode": binding.get("mode") or "create",
-        "order": int(binding.get("order", binding.get("sort_order", 10)) or 10),
-        "params": params,
-    })
-    logs.append("{} -> {} / {}（脚本 v{}）".format(
-        who, tpl["name"], vendor, binding.get("version", 1)))
-    return None
-
-
 def test_script(data):
     """
-    单独测试一段转换脚本：给定 inputs，执行脚本并返回结果
+    单独测试意图的转换脚本：给定平铺 inputs 直接执行，不要求意图已保存
 
-    不要求意图已保存，编辑页可以直接测当前编辑框里的脚本。
-    与正式运行的区别只在入口：这里不按设备行选绑定，直接用传进来的脚本。
+    返回原始字典，并按传入的绑定清单逐条校验索引格式与参数对齐，
+    方便编辑页在保存前看到每个 (ip|tid|vendor) 是否齐参。
 
     :param data: {
         code: str,              脚本全文
-        inputs: dict,           该设备的完整 inputs
-        tid: str (可选),        用于参数对齐
-        vendor: str (可选),     用于参数对齐
+        inputs: dict,           平铺参数表
+        bindings: [{tid, vendor}] (可选)，提供后按绑定做索引校验与对齐
     }
-    :return: {success, data: {ok, params, align, elapsed_ms}, message}
+    :return: {success, data: {ok, params, entries, elapsed_ms}, message}
     """
     import time
 
@@ -515,28 +428,56 @@ def test_script(data):
                 },
             }
 
-        # 带了 tid/vendor 就顺带用真实模板做参数对齐
-        align = None
-        tid = (data.get("tid") or "").strip()
-        vendor = (data.get("vendor") or "").strip()
-        if tid and vendor:
-            templates = _load_template_configs([tid])
-            cfg = (templates.get(tid) or {}).get("configs", {}).get(vendor)
-            if cfg:
-                align = _check_align({"_hostname": inputs.get("_hostname"),
-                                      "tid": tid, "vendor": vendor,
-                                      "params": params}, cfg)
-            else:
-                align = {"ok": False, "missing": [], "extra": [],
-                         "message": "模板 {} 没有 {} 的配置".format(tid, vendor)}
+        # 返回结构不合法不算脚本执行错误，逐条标出问题
+        if not isinstance(result, dict):
+            return {"success": False,
+                    "message": "转换脚本必须返回字典：{ip|tid|vendor: 模板参数}",
+                    "data": {"ok": False, "message": "返回值不是字典",
+                             "elapsed_ms": int((time.time() - started) * 1000)}}
+
+        # 按传入的绑定清单做索引校验与对齐
+        bound = {(b.get("tid"), b.get("vendor")) for b in (data.get("bindings") or [])
+                 if b.get("tid") and b.get("vendor")}
+        tids = sorted({t for t, _ in bound})
+        templates = _load_template_configs(tids) if tids else {}
+
+        entries = []
+        for key, params in result.items():
+            item = {"key": key, "ok": True, "missing": [], "extra": [], "message": ""}
+            parsed = _parse_index(key)
+            if not parsed:
+                item.update({"ok": False, "message": "索引格式应为 ip|tid|vendor"})
+                entries.append(item)
+                continue
+            ip, tid, vendor = parsed
+            item.update({"ip": ip, "tid": tid, "vendor": vendor})
+            if not isinstance(params, dict):
+                item.update({"ok": False, "message": "该索引的参数不是字典"})
+                entries.append(item)
+                continue
+            if bound and (tid, vendor) not in bound:
+                item.update({"ok": False,
+                             "message": "模板 {} / {} 没有绑定".format(tid, vendor)})
+                entries.append(item)
+                continue
+            cfg = ((templates.get(tid) or {}).get("configs") or {}).get(vendor)
+            if not cfg:
+                item.update({"ok": False,
+                             "message": "模板 {} 没有 {} 的配置".format(tid, vendor)})
+                entries.append(item)
+                continue
+            al = _check_align({"_ip": ip, "tid": tid, "vendor": vendor, "params": params}, cfg)
+            item.update({"ok": al["ok"], "missing": al["missing"],
+                         "extra": al["extra"], "message": al["message"]})
+            entries.append(item)
 
         return {
             "success": True,
             "message": "执行成功",
             "data": {
                 "ok": True,
-                "params": params,
-                "align": align,
+                "params": result,
+                "entries": entries,
                 "elapsed_ms": int((time.time() - started) * 1000),
             },
         }

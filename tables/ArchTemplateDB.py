@@ -10,7 +10,7 @@ logger = logging.getLogger(__name__)
 业务架构模板（配置模板）数据库操作
 对应表：arch_template（主表）+ arch_template_config（配置表，按厂商分行）
        + arch_template_snapshot（版本快照表）
-建表见 scripts/arch_template.sql
+建表见 scripts/db_create.sql
 
 SQL 一律参数化，连接在 finally 中关闭，每个实例只能调用一次方法。
 '''

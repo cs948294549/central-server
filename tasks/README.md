@@ -198,7 +198,7 @@ python3 tasks/update_ipam_address.py
 5. 网段已在 `ipam_net` 的请求直接删除；超过 `stale_minutes`（默认45分钟）未采到的请求一并清理
 
 请求表是采集结果的镜像而非台账，所以忽略标记只对持续存在的网段有意义。
-建表语句见 `scripts/ipam_net_request.sql`。
+建表语句见 `scripts/db_create.sql`。
 
 ## 注意事项
 

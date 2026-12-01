@@ -38,7 +38,7 @@ CREATE TABLE ipam_ipaddr(
     PRIMARY KEY(ip_deci)
 );
 
--- 网段登记请求表（建表语句见 scripts/ipam_net_request.sql）
+-- 网段登记请求表（建表语句见 scripts/db_create.sql）
 CREATE TABLE ipam_net_request(
     id BIGINT NOT NULL AUTO_INCREMENT COMMENT '请求ID',
     ip VARCHAR(128) COLLATE utf8_bin NOT NULL COMMENT '网络地址，口径同 ipam_net.ip',

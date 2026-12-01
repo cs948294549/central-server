@@ -86,15 +86,15 @@ def saveIntent():
         description: str (可选),
         tags: list (可选),
         is_active: int (可选，默认 1),
-        unit_size: int (可选，默认 1，一个单元的设备台数),
+        code: str (意图级转换脚本，inputs 为平铺参数表，返回 {ip|tid|vendor: 模板参数}),
         input_schema: list (统一入参清单),
         test_inputs: list (可选，样例入参),
         change_summary: str (可选，写入脚本快照的变更摘要),
         bindings: [
-            {tid: str, vendor: str, mode: str, order: int, code: str}
+            {tid: str, vendor: str, mode: str, order: int}
         ]
     }
-    内容有变化的绑定会升版本并写快照；提交里不再出现的绑定会被删除。
+    脚本内容有变化时升版本并写快照；提交里不再出现的绑定会被删除。
     """
     try:
         data = request.json or {}
@@ -156,17 +156,14 @@ def duplicateIntent():
 @intent_bp.route('/run', methods=['POST'])
 def runIntent():
     """
-    运行意图：统一入参 -> 按 (tid, vendor) 选中脚本逐台执行 -> 设备意图
+    运行意图：平铺入参 -> 执行一次转换脚本 -> 按 "ip|tid|vendor" 索引生成设备意图
 
     Body: {
         iid: str,                 已保存的意图
         def: {...},               可选，编辑页试运行时传未保存的定义（优先于 iid）
-        inputs: {
-            批次级字段...,
-            units: [{_unit_name, 单元级字段..., devices: [{_hostname, _sn, _member_id, tid, vendor}]}]
-        }
+        inputs: {平铺参数表}
     }
-    返回 {devices, logs, align}。脚本在独立子进程中执行，带超时与内存上限。
+    返回 {devices, logs, align, elapsed_ms}。脚本在独立子进程中执行，带超时与内存上限。
     """
     try:
         data = request.json or {}
@@ -187,20 +184,16 @@ def runIntent():
 @intent_bp.route('/snapshot/list', methods=['GET'])
 def getSnapshotList():
     """
-    某条绑定的脚本版本列表（版本倒序，不含脚本全文）
+    意图转换脚本的版本列表（版本倒序，不含脚本全文）
     Query Params:
         iid: str
-        tid: str
-        vendor: str
     """
     try:
         iid = request.args.get("iid")
-        tid = request.args.get("tid")
-        vendor = request.args.get("vendor")
-        if not iid or not tid or not vendor:
-            return APIResponse.param_error(message="缺少参数 iid、tid 或 vendor")
+        if not iid:
+            return APIResponse.param_error(message="缺少参数 iid")
 
-        result = get_intent_snapshot_list({"iid": iid, "tid": tid, "vendor": vendor})
+        result = get_intent_snapshot_list({"iid": iid})
         if not result["success"]:
             return APIResponse.error(message=result["message"])
         return APIResponse.success(data=result["data"], message=result["message"])
@@ -215,21 +208,15 @@ def getSnapshotDetail():
     指定版本的脚本快照（只查看，不提供回滚）
     Query Params:
         iid: str
-        tid: str
-        vendor: str
         version: int
     """
     try:
         iid = request.args.get("iid")
-        tid = request.args.get("tid")
-        vendor = request.args.get("vendor")
         version = request.args.get("version")
-        if not iid or not tid or not vendor or not version:
-            return APIResponse.param_error(message="缺少参数 iid、tid、vendor 或 version")
+        if not iid or not version:
+            return APIResponse.param_error(message="缺少参数 iid 或 version")
 
-        result = get_intent_snapshot_detail({
-            "iid": iid, "tid": tid, "vendor": vendor, "version": int(version)
-        })
+        result = get_intent_snapshot_detail({"iid": iid, "version": int(version)})
         if not result["success"]:
             return APIResponse.error(message=result["message"])
         return APIResponse.success(data=result["data"], message=result["message"])
@@ -241,15 +228,14 @@ def getSnapshotDetail():
 @intent_bp.route('/test', methods=['POST'])
 def testScript():
     """
-    单独测试一段转换脚本：给定 inputs 直接执行，不需要意图已保存
+    单独测试意图的转换脚本：给定平铺 inputs 直接执行，不需要意图已保存
 
     Body: {
-        code: str,             脚本全文（编辑框里的当前内容）
-        inputs: dict,          该设备的完整 inputs
-        tid: str (可选),       提供后顺带做参数对齐
-        vendor: str (可选)
+        code: str,              脚本全文（编辑框里的当前内容）
+        inputs: dict,           平铺参数表
+        bindings: [{tid, vendor}] (可选)，提供后按绑定做索引校验与参数对齐
     }
-    返回 {ok, params, align, elapsed_ms}；失败时 ok=false 并带 kind / lineno / message。
+    返回 {ok, params, entries, elapsed_ms}；失败时 ok=false 并带 kind / lineno / message。
     """
     try:
         data = request.json or {}

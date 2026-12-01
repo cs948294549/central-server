@@ -200,6 +200,44 @@ CREATE TABLE ipam_tree_folder_member(
     key idx_folder(folder_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='IP网段树文件夹成员';
 
+-- 网段登记请求表
+-- 来源：tasks/sync_net_requests.py 把采集到的网关（CollectDB.getfulltextDeviceGates）
+--       换算成网段，与 ipam_net 按 (网络地址, 前缀长度) 精确比对，缺失的网段落到本表等人工处理。
+-- 说明：
+--   1. 本表是采集结果的镜像而非台账：接口地址每半小时采一遍，网段还在就刷新
+--      last_seen，网段消失（接口删了/地址换了）超过 stale_minutes 就删行。
+--      所以 ignored 标记只对持续存在的网段有意义，这正是标记要表达的「这个网段
+--      长期存在但不需要登记进 IPAM」。
+--   2. uk_net 保证同一网段只有一条请求，重复采集走 upsert 只刷新采集类字段，
+--      status / remark / handled_by 不动，人工忽略过的网段不会被重新置回 pending。
+--   3. 网段被登记进 ipam_net 后请求直接删除，不留已处理记录。
+--   4. 同一网段被多台设备持有时（VRRP 对、跨设备同网段）只留一条来源，
+--      这些字段仅用于确认来源，不做完整来源清单。
+--   5. 只收 IPv4，/31 /32 与保留地址段在任务里过滤，不入库。
+--   6. 精确匹配口径：10.1.0.0/16 已登记时 10.1.1.0/24 仍会提请求。
+DROP TABLE IF EXISTS ipam_net_request;
+CREATE TABLE ipam_net_request(
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '请求ID',
+    ip VARCHAR(128) COLLATE utf8_bin NOT NULL COMMENT '网络地址，口径同 ipam_net.ip',
+    mask VARCHAR(4) COLLATE utf8_bin NOT NULL COMMENT '前缀长度，口径同 ipam_net.mask',
+    gateway VARCHAR(128) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '接口IP，登记时写入 ipam_net.gateway',
+    device_ip VARCHAR(64) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源设备IP',
+    device_name VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源设备名',
+    port_name VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口名',
+    port_alias VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口描述',
+    port_status VARCHAR(30) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '接口物理状态，口径同 ports.oper_statu',
+    status VARCHAR(10) COLLATE utf8_bin NOT NULL DEFAULT 'pending' COMMENT 'pending=待登记 ignored=已忽略',
+    remark VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '备注',
+    handled_by VARCHAR(40) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '处理人',
+    create_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '首次发现时间',
+    update_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '状态变更时间',
+    last_seen VARCHAR(15) COLLATE utf8_bin NULL COMMENT '最近一次采集到的时间',
+    PRIMARY KEY(id),
+    UNIQUE KEY uk_net(ip, mask),
+    KEY idx_status(status),
+    KEY idx_device_ip(device_ip)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='网段登记请求';
+
 -- ============================================
 -- 拓扑管理表
 -- ============================================
@@ -589,6 +627,144 @@ CREATE TABLE portgroup_standards (
 --    插入标准配置，系统生成 fingerprint
 -- 2. 规则记录：定期采集设备配置，按 device_ip 先删后插，库中只保留最新一次
 -- 3. 问题处理：比对标准与设备配置生成问题记录写入 policy_issue_records，进行流程跟踪和工单管理
+
+-- ============================================
+-- 业务架构模板表
+-- ============================================
+
+-- 业务架构模板主表
+-- 存储模板的元信息，配置文本和参数定义按厂商拆分到 arch_template_config 表
+DROP TABLE IF EXISTS arch_template;
+CREATE TABLE arch_template (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  tid VARCHAR(64) NOT NULL COMMENT '模板 ID（UUID），业务主键',
+  name VARCHAR(200) NOT NULL COMMENT '模板名称，如"400G-BGP 双归上联"',
+  arch_type VARCHAR(100) NOT NULL DEFAULT '' COMMENT '架构类型标识：400g-bgp / 200g-ospf / cbs-ebgp',
+  description TEXT COMMENT '用途与适用场景说明',
+  tags JSON COMMENT '标签，如 ["rsw", "cbs", "ebgp"]',
+  is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用（0=停用，1=启用）',
+  min_expand_unit INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '最小扩张单元：每次扩容的最小设备台数，如双归为 2',
+  created_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '创建人',
+  updated_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '最后修改人',
+  created_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '创建时间（Unix 时间戳）',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最后修改时间（Unix 时间戳）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_tid (tid),
+  KEY idx_name (name),
+  KEY idx_arch_type (arch_type),
+  KEY idx_active (is_active),
+  KEY idx_updated_at (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='业务架构模板主表';
+
+-- 业务架构模板配置表（按厂商分行存储）
+-- 每个模板 × 每个厂商一行，只存该厂商自身（A 端）的配置文本与参数定义
+-- 版本号按厂商独立管理，修改某个厂商的配置时该厂商的版本号 +1
+DROP TABLE IF EXISTS arch_template_config;
+CREATE TABLE arch_template_config (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  tid VARCHAR(64) NOT NULL COMMENT '模板 ID，关联 arch_template.tid',
+  vendor VARCHAR(50) NOT NULL COMMENT '厂商代号：cisco_nx / cisco_ios / cisco_xr / h3c / huawei',
+  version INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '该厂商配置的版本号，每次修改自增',
+  config_a MEDIUMTEXT COMMENT '配置文本（Jinja 格式）',
+  params JSON NOT NULL COMMENT '该厂商的参数定义清单，数组格式',
+  created_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '创建时间（Unix 时间戳）',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最后修改时间（Unix 时间戳）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_tid_vendor (tid, vendor),
+  KEY idx_tid (tid),
+  KEY idx_vendor (vendor)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='业务架构模板配置表';
+
+-- 配置模板版本快照表
+-- 按 tid + vendor + version 存储每个厂商配置的历史版本
+-- 每次修改某个厂商的配置时，插入一条快照记录
+DROP TABLE IF EXISTS arch_template_snapshot;
+CREATE TABLE arch_template_snapshot (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  tid VARCHAR(64) NOT NULL COMMENT '模板 ID',
+  vendor VARCHAR(50) NOT NULL COMMENT '厂商代号',
+  version INT UNSIGNED NOT NULL COMMENT '版本号',
+  config_a MEDIUMTEXT COMMENT '配置文本快照',
+  params JSON NOT NULL COMMENT '参数定义清单快照',
+  updated_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '修改人',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '修改时间（Unix 时间戳）',
+  change_summary VARCHAR(500) COMMENT '变更摘要',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_tid_vendor_version (tid, vendor, version),
+  KEY idx_tid (tid),
+  KEY idx_tid_version (tid, version),
+  KEY idx_updated_at (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='配置模板版本快照表';
+
+-- ============================================
+-- 意图规划表
+-- 设计文档: docs/device_onboarding/intent_planning_requirements.md
+-- ============================================
+
+-- 意图定义主表
+-- 在配置模板之上再封装一层：用户只填少量统一入参，由绑定在"模板 × 厂商"上的
+-- 转换脚本把入参展开成各模板所需的参数，最终产出每台设备的意图并交给 Jinja 渲染。
+DROP TABLE IF EXISTS intent;
+CREATE TABLE intent (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  iid VARCHAR(64) NOT NULL COMMENT '意图 ID，业务主键',
+  name VARCHAR(200) NOT NULL COMMENT '意图名称，如"rsw 上线"',
+  arch_type VARCHAR(100) NOT NULL DEFAULT '' COMMENT '架构类型标识：mdu-rsw / mdu-csw',
+  description TEXT COMMENT '用途与适用场景说明',
+  tags JSON COMMENT '标签，如 ["rsw", "mdu"]',
+  is_active TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否启用（0=停用，1=启用）',
+  code MEDIUMTEXT NOT NULL COMMENT '意图级转换脚本（Python）：inputs 为平铺参数表，返回 {ip|tid|vendor: 模板参数}',
+  code_version INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '转换脚本版本号，脚本内容变化时自增',
+  input_schema JSON NOT NULL COMMENT '统一入参清单，数组格式；key 与模板参数名无关',
+  test_inputs JSON COMMENT '样例入参，供试运行与回归',
+  created_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '创建人',
+  updated_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '最后修改人',
+  created_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '创建时间（Unix 时间戳）',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最后修改时间（Unix 时间戳）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_iid (iid),
+  KEY idx_name (name),
+  KEY idx_arch_type (arch_type),
+  KEY idx_active (is_active),
+  KEY idx_updated_at (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='意图定义主表';
+
+-- 意图模板绑定表：一行 = 一个意图 × 一个模板 × 一个厂商
+-- 只声明这个意图产出配置时可用的模板/厂商组合，以及下发顺序与模式；
+-- 转换脚本在意图主表上只有一段，运行结果按 "ip|tid|vendor" 索引匹配到这里。
+-- 绑定由人工逐条添加，不按模板的厂商列表自动补齐：新增厂商需要完整适配。
+DROP TABLE IF EXISTS intent_binding;
+CREATE TABLE intent_binding (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  iid VARCHAR(64) NOT NULL COMMENT '所属意图，关联 intent.iid',
+  tid VARCHAR(64) NOT NULL COMMENT '引用的配置模板，关联 arch_template.tid',
+  vendor VARCHAR(50) NOT NULL COMMENT '厂商代号，须在该模板的厂商列表内',
+  mode VARCHAR(10) NOT NULL DEFAULT 'create' COMMENT 'create=新建整份配置，modify=现网增量；只标注风险与顺序，不裁剪渲染结果',
+  sort_order INT UNSIGNED NOT NULL DEFAULT 10 COMMENT '下发顺序，数字小的先下发；增量默认 10，新建默认 20',
+  created_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '创建时间（Unix 时间戳）',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '最后修改时间（Unix 时间戳）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_iid_tid_vendor (iid, tid, vendor),
+  KEY idx_iid (iid),
+  KEY idx_tid (tid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='意图模板绑定表（模板/厂商清单）';
+
+-- 转换脚本版本快照表
+-- 意图级脚本内容有变化时插一条，仅供查看历史，不提供回滚。
+-- 只改意图基础字段或绑定不产生新版本。
+DROP TABLE IF EXISTS intent_snapshot;
+CREATE TABLE intent_snapshot (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '自增主键',
+  iid VARCHAR(64) NOT NULL COMMENT '所属意图',
+  version INT UNSIGNED NOT NULL COMMENT '版本号',
+  code MEDIUMTEXT COMMENT '该版本的脚本全文',
+  change_summary VARCHAR(500) COMMENT '变更摘要',
+  updated_by VARCHAR(100) NOT NULL DEFAULT '' COMMENT '修改人',
+  updated_at VARCHAR(10) NOT NULL DEFAULT '' COMMENT '修改时间（Unix 时间戳）',
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_iid_version (iid, version),
+  KEY idx_updated_at (updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='转换脚本版本快照表';
 
 -- ============================================
 -- Wi-Fi 地图功能表结构

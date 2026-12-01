@@ -24,7 +24,7 @@
 | 前端接口 | `chen_vue/src/api/mapis/poap_interface.js`、`arch_template_interface.js` |
 | 后端 API | `central-server/api/api_poap.py`（提取/校验/渲染）、`api/api_arch_template.py`（模板 CRUD） |
 | 后端逻辑 | `function_poap/jinja_template.py`（AST 校验、参数提取、渲染）、`jinja_filters.py`、`func_arch_template.py` |
-| 数据库 | `tables/ArchTemplateDB.py`、建表脚本 `scripts/arch_template.sql` |
+| 数据库 | `tables/ArchTemplateDB.py`、建表脚本 `scripts/db_create.sql` |
 
 ## 2. 整体流程
 
@@ -42,7 +42,7 @@ H --> I[预览 / 复制 / 导出]
 
 ## 3. 数据模型
 
-建表脚本：`scripts/arch_template.sql`。三张表均为 InnoDB、utf8mb4，时间字段存 Unix 时间戳字符串。
+建表脚本：`scripts/db_create.sql`。三张表均为 InnoDB、utf8mb4，时间字段存 Unix 时间戳字符串。
 
 **arch_template（模板主表）**
 
