@@ -23,7 +23,6 @@ import logging
 import multiprocessing
 import os
 import sys
-import traceback
 
 logger = logging.getLogger(__name__)
 

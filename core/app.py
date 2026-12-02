@@ -29,7 +29,6 @@ from api.api_wifi import wifi_bp
 from api.api_msg import msg_bp
 from api.api_poap import poap_bp
 from api.api_arch_template import arch_template_bp
-from api.api_intent import intent_bp
 
 # 导入 SSH 终端蓝图
 from api.websocket_ssh_bp import websocket_ssh_bp
@@ -93,7 +92,6 @@ def create_app():
     app.register_blueprint(msg_bp)
     app.register_blueprint(poap_bp)
     app.register_blueprint(arch_template_bp)
-    app.register_blueprint(intent_bp)
 
     # 注册 SSH 终端蓝图
     app.register_blueprint(websocket_ssh_bp)

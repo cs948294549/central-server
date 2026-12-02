@@ -501,14 +501,13 @@ def transform(inputs):
 
 | 接口 | 说明 |
 |---|---|
-| `GET /intent/list` | 列表，不含 `code` |
-| `GET /intent/detail?iid=` | 单个意图的全部字段 |
-| `POST /intent/save` | 新建或更新（按 `iid` upsert），`version` 自增 |
-| `POST /intent/delete` | 软删除 |
-| `POST /intent/duplicate` | 复制，名称加 `_copy`，版本重置为 1 |
-| `POST /intent/run` | `{iid, inputs}` 或 `{def, inputs}`（未保存的试运行）→ 设备意图列表 + 日志 + 对齐结果 |
-| `GET /intent/snapshot/list?iid=&tid=&vendor=` | 某条绑定的脚本版本列表，版本倒序，不含脚本全文 |
-| `GET /intent/snapshot/detail?iid=&tid=&vendor=&version=` | 指定版本的脚本全文、模式、顺序、摘要 |
+| `GET /poap/intent/list` | 列表，不含 `code` |
+| `GET /poap/intent/detail?iid=` | 单个意图的全部字段 |
+| `POST /poap/intent/save` | 新建或更新（按 `iid` upsert），`version` 自增 |
+| `POST /poap/intent/delete` | 软删除 |
+| `POST /poap/intent/run` | `{iid, inputs}` 或 `{def, inputs}`（未保存的试运行）→ 设备意图列表 + 日志 + 对齐结果 |
+| `GET /poap/intent/snapshot/list?iid=` | 该意图的脚本版本列表，版本倒序，不含脚本全文 |
+| `GET /poap/intent/snapshot/detail?iid=&version=` | 指定版本的脚本全文、摘要 |
 
 渲染沿用 `/poap/template/render`，前端按设备行的 `(tid, vendor)` 找到绑定，取该模板该厂商的文本后逐台调用。
 
@@ -524,9 +523,9 @@ def transform(inputs):
 
 | 层 | 文件 | 说明 |
 |---|---|---|
-| 接口 | `src/api/mapis/poap_intent_interface.js` | 直连 `/intent/*`，无本地分支 |
+| 接口 | `src/api/mapis/poap_intent_interface.js` | 直连 `/poap/intent/*`，无本地分支 |
 | 页面 | `src/view/pages/poap/poap_intent.vue` | 意图管理与试运行 |
-| 接口 | `backend api/api_intent.py` | 8 个接口，蓝图 `/intent` |
+| 接口 | `backend api/api_poap.py` | 意图接口与模板接口同文件，都在 `poap` 蓝图下 |
 | 业务 | `backend function_poap/func_intent.py` | 保存校验、逐台执行、参数对齐 |
 | 执行 | `backend function_poap/intent_runner.py` | 转换脚本的子进程执行器 |
 | 数据 | `backend tables/IntentDB.py` | 三张表的读写，见 `scripts/db_create.sql` |
@@ -557,7 +556,7 @@ def transform(inputs):
 3. ~~意图管理页与试运行~~：`poap_intent.vue`，含基本信息和入参、绑定、脚本、历史版本、试运行。
 4. ~~转换脚本执行器~~：子进程 + 超时 + 受限内置，见 `intent_runner.py` 文件头说明。
 5. ~~建表与意图定义的 CRUD~~：`scripts/db_create.sql`、`tables/IntentDB.py`。
-6. ~~接通 `/intent/run`~~：按设备行 `(tid, vendor)` 选脚本逐台执行。
+6. ~~接通 `/poap/intent/run`~~：按设备行 `(tid, vendor)` 选脚本逐台执行。
 7. 意图使用向导：把试运行扩展成完整的上线流程，或并入现有配置向导。
 8. 回归工具：样例入参重跑、引用某模板的意图反查（`GET /intent/list?tid=` 已支持）。
 

@@ -7,9 +7,6 @@
 过滤器名即白名单，未登记的过滤器在校验阶段会被拒绝。
 """
 import ipaddress
-import logging
-
-logger = logging.getLogger(__name__)
 
 
 def _parse_interface(value):

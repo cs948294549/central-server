@@ -166,21 +166,6 @@ def delete_intent(data):
         return _fail("删除失败: {}".format(err))
 
 
-def duplicate_intent(data):
-    """复制意图"""
-    try:
-        if not data.get("iid") or not data.get("new_iid"):
-            return _fail("缺少必要参数：iid, new_iid")
-
-        result = IntentDB().duplicateIntent(data)
-        if result == "failed":
-            return _fail("复制失败")
-        return {"success": True, "data": result, "message": "复制成功"}
-    except Exception as err:
-        logger.error("复制意图失败: {}".format(err))
-        return _fail("复制失败: {}".format(err))
-
-
 def get_snapshot_list(data):
     """意图转换脚本的版本列表"""
     try:

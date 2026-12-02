@@ -158,7 +158,7 @@ class IntentDB(mysqldb_netops):
 
     def _fetchDetail(self, iid):
         """
-        查意图详情（内部方法，不关连接，供 detail / duplicate 复用）
+        查意图详情（内部方法，不关连接，供 detail 复用）
         :return: 字典 或 None
         """
         fields = ["id", "iid", "name", "arch_type", "description", "tags", "is_active",
@@ -350,64 +350,6 @@ class IntentDB(mysqldb_netops):
         except Exception as err:
             self.conn.rollback()
             logger.error("======IntentDB deleteIntent error========\n{}".format(str(err)))
-            return "failed"
-        finally:
-            self.cursor.close()
-            self.conn.close()
-
-    def duplicateIntent(self, data):
-        """
-        复制意图（读源意图 + 以新 iid 写入，同一连接内完成）
-        绑定与转换脚本一起复制，脚本版本重置为 1，不复制历史快照
-        :param data: {iid（源意图）, new_iid, created_by?}
-        :return: {iid: new_iid} 或 "failed"
-        """
-        try:
-            data = waf(data)
-            if not data.get("iid") or not data.get("new_iid"):
-                logger.error("IntentDB duplicateIntent 参数不足: iid, new_iid")
-                return "failed"
-
-            source = self._fetchDetail(data["iid"])
-            if not source:
-                logger.error("IntentDB duplicateIntent 源意图不存在: {}".format(data["iid"]))
-                return "failed"
-
-            new_iid = data["new_iid"]
-            who = data.get("created_by", "")
-            timestamp = str(int(time.time()))
-            code = source.get("code") or ""
-
-            self.cursor.execute(
-                '''INSERT INTO intent
-                   (iid, name, arch_type, description, tags, is_active,
-                    code, code_version, input_schema, test_inputs,
-                    created_by, updated_by, created_at, updated_at)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, 1, %s, %s, %s, %s, %s, %s)''',
-                (new_iid, source["name"] + "_copy", source["arch_type"],
-                 source["description"] or "",
-                 json.dumps(source["tags"], ensure_ascii=False),
-                 int(source["is_active"]), code,
-                 json.dumps(source["input_schema"], ensure_ascii=False),
-                 json.dumps(source["test_inputs"], ensure_ascii=False),
-                 who, who, timestamp, timestamp))
-            self._saveSnapshot(new_iid, 1, code,
-                               "复制自 {}".format(data["iid"]), who, timestamp)
-
-            for b in source["bindings"]:
-                self.cursor.execute(
-                    '''INSERT INTO intent_binding
-                       (iid, tid, vendor, mode, sort_order, created_at, updated_at)
-                       VALUES (%s, %s, %s, %s, %s, %s, %s)''',
-                    (new_iid, b["tid"], b["vendor"], b["mode"], int(b["order"]),
-                     timestamp, timestamp))
-
-            self.conn.commit()
-            return {"iid": new_iid}
-
-        except Exception as err:
-            self.conn.rollback()
-            logger.error("======IntentDB duplicateIntent error========\n{}".format(str(err)))
             return "failed"
         finally:
             self.cursor.close()
