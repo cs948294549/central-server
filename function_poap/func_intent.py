@@ -413,7 +413,7 @@ def test_script(data):
             return _fail("inputs 必须是 JSON 对象")
 
         try:
-            params = run_script(code, inputs)
+            result = run_script(code, inputs)
         except IntentScriptError as err:
             where = "第 {} 行：".format(err.lineno) if err.lineno else ""
             return {
