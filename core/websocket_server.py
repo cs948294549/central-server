@@ -4,6 +4,7 @@ WebSocket 服务器模块
 提供实时消息推送功能，通过 Flask-SocketIO 实现 WebSocket 通信
 """
 import logging
+import os
 import threading
 from flask import Flask, request
 from flask_socketio import SocketIO
@@ -34,7 +35,7 @@ class WebSocketServer:
 
         # 创建独立的 Flask 应用（不与主应用共享）
         self.app = Flask(__name__)
-        self.app.config['SECRET_KEY'] = 'REDACTED_SECRET_KEY'
+        self.app.config['SECRET_KEY'] = os.urandom(24)
 
         # 创建 SocketIO 实例
         self.socketio = SocketIO(

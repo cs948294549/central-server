@@ -61,9 +61,3 @@ class HuaweiDevice(SSHDeviceBase):
             except Exception as e:
                 logger.warning("设备{} 执行失败, 执行命令 {}， 失败原因{}".format(self.host, command, str(e)))
                 break
-
-if __name__ == '__main__':
-    import logging
-    logging.basicConfig(level=logging.DEBUG)
-    dev = HuaweiDevice(host="203.0.113.20", username="root", password="REDACTED_PASSWORD")
-    print(dev.current_prompt)
