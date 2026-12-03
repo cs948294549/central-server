@@ -135,7 +135,22 @@ mysql -u root -p netops < central-server/scripts/db_user_init.sql
 mysql -u root -p netops < collector/sql/init.sql
 ```
 
-### 4. 启动后端（central-server）
+### 4. 生成密钥并初始化管理员账号
+
+```bash
+cd central-server
+python3 scripts/generate_secret_key.py --password <管理员密码>
+```
+
+输出内容：
+- `jwt_secret_key` → 填入 `central-server/config.py` 的 `jwt_secret_key`
+- `aes_secret` → 填入 `central-server/config.py` 的 `aes_secret`，并把同一个值填入 `chen_vue/config/prod.env.js`、`config/dev.env.js` 的 `AES_SECRET`（前后端必须一致，否则 LDAP 密码解密会失败）
+- `MD5_SALT` → 填入 `chen_vue/config/prod.env.js`、`config/dev.env.js` 的 `MD5_SALT`
+- 一条 `INSERT INTO users ...` 语句，直接执行即可创建对应密码的管理员账号
+
+⚠️ `AES_SECRET`、`MD5_SALT` 一旦上线使用后不可再更改，否则已有用户的加密数据和登录密码全部失效，详见 `chen_vue/config/SECURITY_WARNING.md`。
+
+### 5. 启动后端（central-server）
 
 ```bash
 cd central-server
@@ -144,7 +159,7 @@ sh docker/app_build.sh
 sh docker/app_start.sh
 ```
 
-### 5. 启动数据采集器（collector）
+### 6. 启动数据采集器（collector）
 
 ```bash
 cd collector
@@ -153,7 +168,7 @@ sh docker/app_build.sh
 sh docker/app_start.sh
 ```
 
-### 6. 开放访问
+### 7. 开放访问
 
 确保 Nginx 配置的端口（本例 `9090`）已在防火墙/安全组中开放，浏览器访问：
 
@@ -161,15 +176,7 @@ sh docker/app_start.sh
 http://your_domain_or_ip:9090
 ```
 
-即可看到登录页面，使用默认账号 `admin` / `123456` 登录。
-
-**默认管理员账号**:
-- 用户名: `admin`
-- 密码: `123456`
-
-⚠️ **安全提示**: 
-- 首次登录后必须立即修改默认密码
-- 新建用户的默认密码也是 `123456`，需要在首次登录后修改
+使用第 4 步生成并插入数据库的 `admin` 账号及对应密码登录。
 
 **登录方式**:
 - 通过前端页面登录（推荐）
@@ -216,12 +223,12 @@ Authorization: Bearer <key>:<secret>
 ### 接入 Claude Code
 
 ```bash
-claude mcp add --header "Authorization: Bearer <key>:<secret>" --transport http <name> http://<netops.vdian.net>/api/mcp
+claude mcp add --header "Authorization: Bearer <key>:<secret>" --transport http <name> http://<domain>/api/mcp
 ```
 
 - `<key>:<secret>` 替换为实际分配的账号密钥
 - `<name>` 为自定义的 MCP 服务名称
-- `<netops.vdian.net>` 替换为实际部署域名或 IP
+- `<domain>` 替换为实际部署域名或 IP
 
 ### 相关接口
 
