@@ -24,6 +24,8 @@ class Action(str, Enum):
     """动作类型"""
     PERMIT = "permit"
     DENY = "deny"
+    # ACL 块内的 remark 注释行, 不是转发规则, 无协议/地址/端口
+    REMARK = "remark"
 
 
 # ==================== 地址前缀列表模型 ====================
@@ -101,17 +103,18 @@ class PrefixListConfig:
 class AclEntry:
     """ACL 规则条目"""
     seq: int                          # 序列号
-    action: Action                    # 动作: permit/deny
-    protocol: str                     # ip / tcp / udp / icmp / 数字协议号
-    src: Dict[str, Any]               # 源地址 AddressSpec
+    action: Action                    # 动作: permit/deny/remark
+    protocol: Optional[str]           # ip / tcp / udp / icmp / 数字协议号；remark 行为 None
+    src: Optional[Dict[str, Any]]     # 源地址 AddressSpec；remark 行为 None
     src_port: Optional[Dict[str, Any]] = None  # 源端口 PortSpec
-    dst: Dict[str, Any] = None        # 目的地址 AddressSpec
+    dst: Optional[Dict[str, Any]] = None  # 目的地址 AddressSpec；remark 行为 None
     dst_port: Optional[Dict[str, Any]] = None  # 目的端口 PortSpec
     options: Dict[str, Any] = field(default_factory=dict)  # 规则选项（只写 true 键）
+    remark: Optional[str] = None      # remark 注释文本；仅 action=remark 时有值
 
     def to_dict(self) -> Dict[str, Any]:
-        """转换为字典（所有键始终存在，不适用写 null）"""
-        return {
+        """转换为字典（基础八个键始终存在，remark 为注释行专有，其余规则不带该键）"""
+        result = {
             'seq': self.seq,
             'action': self.action.value if isinstance(self.action, Enum) else self.action,
             'protocol': self.protocol,
@@ -121,6 +124,11 @@ class AclEntry:
             'dst_port': self.dst_port,
             'options': self.options,
         }
+        # 注释行含 remark 文本才写该键：permit/deny 条目不带 remark 键，
+        # 否则所有存量条目的指纹都会被凭空改掉
+        if self.remark is not None:
+            result['remark'] = self.remark
+        return result
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> 'AclEntry':
@@ -128,12 +136,13 @@ class AclEntry:
         return cls(
             seq=data['seq'],
             action=Action(data['action']),
-            protocol=data['protocol'],
-            src=data['src'],
+            protocol=data.get('protocol'),
+            src=data.get('src'),
             src_port=data.get('src_port'),
-            dst=data['dst'],
+            dst=data.get('dst'),
             dst_port=data.get('dst_port'),
             options=data.get('options') or {},
+            remark=data.get('remark'),
         )
 
 

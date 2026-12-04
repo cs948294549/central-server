@@ -235,6 +235,10 @@ class CiscoEncoder(BaseEncoder):
             # 删除操作: 块内 no <seq>, 块上下文由调用方输出
             return [f"  no {entry.seq}"]
 
+        # 注释行没有协议/地址/端口, 单独编码, 不能落到下面的 permit/deny 分支
+        if entry.action == Action.REMARK:
+            return [f"  {entry.seq} remark {entry.remark or ''}".rstrip()]
+
         action = "permit" if entry.action == Action.PERMIT else "deny"
 
         # 标准 ACL: <seq> <action> <src>, 网络地址用反掩码

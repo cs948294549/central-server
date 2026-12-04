@@ -251,6 +251,14 @@ class CiscoParser(BaseParser):
             re.IGNORECASE
         )
 
+        # 注释行: [seq] remark [文本]
+        # 分组的 *_start / *_end 标记本身是规则, 也参与 seq 比对, 不是可有可无的装饰
+        # 文本可缺省, 裸 remark 行同样占一个 seq, 丢掉会让后续增删的 seq 对齐错位
+        rule_remark_pattern = re.compile(
+            r'^(?:(?P<seq>\d+)\s+)?remark(?:\s+(?P<remark>.*))?$',
+            re.IGNORECASE
+        )
+
         # 按 (标识, 地址族) 分组存储
         access_lists_dict = {}
 
@@ -293,10 +301,29 @@ class CiscoParser(BaseParser):
                     if not content:
                         continue
 
-                    # 块内非规则行: statistics per-entry / remark 等
+                    # 块内非规则行: statistics per-entry / description 等
+                    # 注意 remark 不在此列, 它作为独立条目参与解析
                     if content.split()[0].lower() in (
-                        'statistics', 'no', 'remark', 'description', 'counters', 'evaluate'
+                        'statistics', 'no', 'description', 'counters', 'evaluate'
                     ):
+                        continue
+
+                    remark_match = rule_remark_pattern.match(content)
+                    if remark_match:
+                        seq = int(remark_match.group('seq')) if remark_match.group('seq') else None
+                        if seq is None:
+                            existing_seqs = [e.seq for e in access_lists_dict[key]['entries']]
+                            seq = max(existing_seqs) + 10 if existing_seqs else 10
+
+                        access_lists_dict[key]['entries'].append(AclEntry(
+                            seq=seq,
+                            action=Action.REMARK,
+                            protocol=None,
+                            src=None,
+                            dst=None,
+                            # 裸 remark 没有文本, 存空串保持 remark 键存在, 与"非注释行不带该键"的约定相区分
+                            remark=(remark_match.group('remark') or '').strip()
+                        ))
                         continue
 
                     # 标准 ACL 的规则只有源地址, 优先用标准规则匹配
@@ -556,9 +583,12 @@ if __name__ == "__main__":
     )
 
     cisco_config = '''
-ip access-list standard route-map-ospf
- permit 9.234.1.0 0.0.0.255
- permit 9.234.101.0 0.0.0.255
+ip access-list route-map-ospf
+    235 permit ip any 10.18.24.12/32 
+    240 remark IP-Group-Monitor_end
+    245 remark IP-Group-Sec_start
+    250 permit ip any 10.33.18.242/32 
+    255 permit ip any 10.32.194.192/32
 '''
 
     # 测试解析器

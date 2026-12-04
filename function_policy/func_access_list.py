@@ -110,6 +110,10 @@ def entry_to_text(entry):
             return f"{spec.get('op', '')} {ports}".strip()
         return ""
 
+    # 注释行没有协议/地址/端口, 单独渲染, 否则会拼出一串 None
+    if entry.get("action") == "remark":
+        return f"{entry.get('seq', '')} remark {entry.get('remark') or ''}".strip()
+
     parts = [
         str(entry.get("seq", "")),
         entry.get("action", ""),
@@ -724,7 +728,9 @@ def _entry_signature(entry):
         "src_port": entry.get("src_port"),
         "dst": entry.get("dst"),
         "dst_port": entry.get("dst_port"),
-        "options": entry.get("options") or {}
+        "options": entry.get("options") or {},
+        # remark 文本改了也算规则变化, 否则注释漂移在对比视图里看不出来
+        "remark": entry.get("remark"),
     }, sort_keys=True, ensure_ascii=False)
 
 
