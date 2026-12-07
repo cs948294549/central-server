@@ -928,5 +928,81 @@ CREATE TABLE wifi_map_ap (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Wi-Fi地图AP摆放表';
 
 -- ============================================
+-- 8. 专线台账
+-- 说明: 三类专线共用一张表, line_type 区分
+--       1=IDC自有物理专线 2=云专线 3=企业带宽专线
+--       Z 端/路径/路由图/成本 仅物理专线使用, 条件校验在应用层
+--       图片以 base64 存库, 列表接口禁止 SELECT *(a_images/z_images/route_map)
+-- ============================================
+DROP TABLE IF EXISTS dedicated_line;
+CREATE TABLE dedicated_line (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    line_name     VARCHAR(128) NOT NULL COMMENT '专线名称',
+    line_type     TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线',
+    provider      VARCHAR(64)  DEFAULT NULL COMMENT '供应商(运营商/云厂商)',
+    circuit_code  VARCHAR(64)  DEFAULT NULL COMMENT '线路编码(电路号/订单号)',
+    bandwidth_mbps INT         DEFAULT NULL COMMENT '带宽(Mbps)',
+
+    a_end         VARCHAR(255) DEFAULT NULL COMMENT 'A端位置:机房-机柜-设备-端口',
+    a_odf         VARCHAR(255) DEFAULT NULL COMMENT 'A端接入光交/外缆',
+    a_patch_cable VARCHAR(128) DEFAULT NULL COMMENT 'A端引接缆',
+    a_images      LONGTEXT     DEFAULT NULL COMMENT 'A端图片(JSON数组,元素为base64或data URI)',
+
+    z_end         VARCHAR(255) DEFAULT NULL COMMENT 'Z端位置:机房-机柜-设备-端口',
+    z_odf         VARCHAR(255) DEFAULT NULL COMMENT 'Z端接入光交/外缆',
+    z_patch_cable VARCHAR(128) DEFAULT NULL COMMENT 'Z端引接缆',
+    z_images      LONGTEXT     DEFAULT NULL COMMENT 'Z端图片(JSON数组,元素为base64或data URI)',
+
+    line_path     TEXT         DEFAULT NULL COMMENT '路径(途经点描述)',
+    distance      VARCHAR(64)  DEFAULT NULL COMMENT '距离(自由文本,如3.5km)',
+    route_map     LONGTEXT     DEFAULT NULL COMMENT '路由图(base64或data URI)',
+    cost          DECIMAL(12,2) DEFAULT NULL COMMENT '成本(元/月)',
+    remark        TEXT         DEFAULT NULL COMMENT '描述(自由文本)',
+
+    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    INDEX idx_type (line_type),
+    INDEX idx_provider (provider),
+    INDEX idx_circuit_code (circuit_code)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='专线台账';
+
+-- ============================================
+-- 9. 专线互联组表(含A/Z两端接口)
+-- 说明: 一条专线 → N 个互联组, 一组就是一纤芯/一通道
+--       has_z_end=0 仅填 A 端, 1 时 Z 端必填
+--       状态/流量不落库, 按 device_ip + port_name/port_id 实时查询
+-- ============================================
+DROP TABLE IF EXISTS dedicated_line_link;
+CREATE TABLE dedicated_line_link (
+    id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    line_id       BIGINT UNSIGNED NOT NULL COMMENT '所属专线 dedicated_line.id',
+    link_name     VARCHAR(64) NOT NULL COMMENT '纤芯/通道名称,如 芯1、主用',
+
+    a_device_ip   VARCHAR(45)  DEFAULT NULL COMMENT 'A端交换机管理IP',
+    a_device_name VARCHAR(128) DEFAULT NULL COMMENT 'A端交换机名称(CMDB sysname)',
+    a_port_name   VARCHAR(64)  DEFAULT NULL COMMENT 'A端端口名',
+    a_port_id     INT UNSIGNED DEFAULT NULL COMMENT 'A端ifIndex',
+    a_port_desc   VARCHAR(255) DEFAULT NULL COMMENT 'A端端口描述',
+
+    z_device_ip   VARCHAR(45)  DEFAULT NULL COMMENT 'Z端交换机管理IP',
+    z_device_name VARCHAR(128) DEFAULT NULL COMMENT 'Z端交换机名称',
+    z_port_name   VARCHAR(64)  DEFAULT NULL COMMENT 'Z端端口名',
+    z_port_id     INT UNSIGNED DEFAULT NULL COMMENT 'Z端ifIndex',
+    z_port_desc   VARCHAR(255) DEFAULT NULL COMMENT 'Z端端口描述',
+
+    has_z_end     TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '1=双向(有Z端) 0=单向(仅A端)',
+    remark        TEXT         DEFAULT NULL COMMENT '描述(自由文本)',
+
+    created_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_line_link (line_id, link_name),
+    INDEX idx_line (line_id),
+    INDEX idx_a_port (a_device_ip, a_port_name),
+    INDEX idx_z_port (z_device_ip, z_port_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='专线互联组(含A/Z两端接口)';
+
+-- ============================================
 -- 数据库初始化完成
 -- ============================================
