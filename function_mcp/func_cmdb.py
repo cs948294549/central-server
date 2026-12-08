@@ -206,7 +206,8 @@ def _json_result(data, msg="查询成功"):
     return json.dumps({"code": 0, "msg": msg, "data": data}, ensure_ascii=False)
 
 
-LINE_TYPE_NAMES = {1: "IDC自有物理专线", 2: "云专线", 3: "企业带宽专线", 4: "IDC专线"}
+LINE_TYPE_NAMES = {1: "IDC自有物理专线", 2: "云专线", 3: "企业带宽专线", 4: "IDC专线",
+                   5: "家庭宽带"}
 
 # 详情只透出可读字段；a_images/z_images/route_map 等 base64 大字段不在白名单内
 LINE_DETAIL_FIELDS = [

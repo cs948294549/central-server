@@ -5,7 +5,7 @@
 
 ## 1. 背景与需求
 
-需要为网络运维平台增加专线台账管理功能，覆盖四类专线：
+需要为网络运维平台增加专线台账管理功能，覆盖五类线路：
 
 | 类型 | 归属 | 可记录范围 |
 |---|---|---|
@@ -13,6 +13,7 @@
 | 云专线 | 运营商 | 仅本端（A 端）信息 |
 | 企业带宽专线 | 运营商 | 仅本端（A 端）信息 |
 | IDC专线 | 自有 | IDC 出口线路，仅本端（A 端）信息 |
+| 家庭宽带 | 运营商 | 主要用于下载流量，仅本端（A 端）信息 |
 
 原始字段清单：
 
@@ -32,6 +33,10 @@ Z 端、Z 端接入光交/外缆、Z 端引接缆、Z 端图片、路径、距�
 专线名称、供应商、线路编码、A 端、A 端接入光交/外缆、引接缆、A 端图片
 
 **IDC专线**
+
+专线名称、供应商、线路编码、A 端、A 端接入光交/外缆、引接缆、A 端图片
+
+**家庭宽带**
 
 专线名称、供应商、线路编码、A 端、A 端接入光交/外缆、引接缆、A 端图片
 
@@ -61,7 +66,7 @@ Z 端、Z 端接入光交/外缆、Z 端引接缆、Z 端图片、路径、距�
 |---|---|---|---|
 | id | BIGINT UNSIGNED | 主键 | 全部 |
 | line_name | VARCHAR(128) NOT NULL | 专线名称 | 全部 |
-| line_type | TINYINT | 1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线 | 全部 |
+| line_type | TINYINT | 1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线 5=家庭宽带 | 全部 |
 | provider | VARCHAR(64) | 供应商（运营商 / 云厂商） | 全部 |
 | circuit_code | VARCHAR(64) | 线路编码（运营商电路号或订单号） | 全部 |
 | bandwidth_mbps | INT | 带宽（Mbps） | 全部 |
@@ -86,7 +91,7 @@ Z 端、Z 端接入光交/外缆、Z 端引接缆、Z 端图片、路径、距�
 CREATE TABLE dedicated_line (
   id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
   line_name     VARCHAR(128) NOT NULL COMMENT '专线名称',
-  line_type     TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线',
+  line_type     TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线 5=家庭宽带',
   provider      VARCHAR(64)  DEFAULT NULL COMMENT '供应商(运营商/云厂商)',
   circuit_code  VARCHAR(64)  DEFAULT NULL COMMENT '线路编码(电路号/订单号)',
   bandwidth_mbps INT         DEFAULT NULL COMMENT '带宽(Mbps)',
@@ -194,7 +199,7 @@ CREATE TABLE dedicated_line_link (
 | 形态 | `has_z_end` | Z 端字段 | 典型场景 |
 |---|---|---|---|
 | 双向 | 1 | 必填 | IDC 自有物理专线，A↔Z 两端都是自有设备 |
-| 单向 | 0 | 全部为空 | 云专线、企业带宽专线、IDC专线（只看得到本端） |
+| 单向 | 0 | 全部为空 | 云专线、企业带宽专线、IDC专线、家庭宽带（只看得到本端） |
 
 - **单向记录只填 A 端**：`z_*` 五个字段留空，`has_z_end = 0` 作为查询和校验的依据，前端隐藏 Z 端输入项；
 - **一组互联只有一个 A 端和一个 Z 端**：聚合、主备这类"一端多口"如果复用同一根纤芯，按业务上通常视为多组互联分别建行；确实需要在同一组内挂多个端口时，再拆出接口明细子表，本设计不预先引入。
