@@ -1,6 +1,9 @@
 from function_mcp.func_switch import run_cmd, get_vendor, create_change_order
 from function_mcp.func_message import sendMessage
-from function_mcp.func_cmdb import search_device_list, location_device, query_cloud_bill, transIP
+from function_mcp.func_cmdb import (
+    search_device_list, location_device, query_cloud_bill, transIP,
+    search_dedicated_line, get_dedicated_line_detail
+)
 from function_mcp.func_flow import query_flow_traffic
 
 
@@ -108,6 +111,30 @@ MCP_TOOLS_prompt = [
         }
     },
     {
+        "name": "search_dedicated_line",
+        "description": "查询专线台账列表（对应 /api/dedicated_line/list）。只支持两种搜索条件：线路编码（circuit_code，运营商电路号/订单号）和专线名称（line_name，模糊匹配），两者都不传则返回全部。每条记录含专线类型、带宽、成本、两端位置及互联组概要（A/Z 端设备与端口）。不含图片与路由图。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "circuit_code": {"type": "string", "description": "线路编码（运营商电路号/订单号），模糊匹配"},
+                "line_name": {"type": "string", "description": "专线名称，模糊匹配"},
+            },
+            "required": []
+        }
+    },
+    {
+        "name": "get_dedicated_line_detail",
+        "description": "查询单条专线详情（对应 /api/dedicated_line/detail）。按线路编码精确匹配优先，其次按专线名称模糊匹配；名称命中多条时只返回候选列表，需要改用线路编码精确定位。返回两端位置/光交/引接缆、路径、距离、成本及互联组两端设备与端口；图片与路由图不返回。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "circuit_code": {"type": "string", "description": "线路编码（运营商电路号/订单号），精确匹配"},
+                "line_name": {"type": "string", "description": "专线名称，模糊匹配"},
+            },
+            "required": []
+        }
+    },
+    {
         "name": "create_change_order",
         "description": "创建网络设备变更工单（含执行命令与回滚命令，提交后由平台下发执行,提交前先展示变更内容）。命令编写要点：\n1. 多条命令用换行符 \\n 分隔；\n2.首行必须进入配置模式：Cisco 用configure terminal / conf t，H3C/华为用 system-view；\n3. 末尾退出到用户视图再保存：Cisco 用 end + copy running-config startup-config，H3C/华为用 return + save。save 之后不要再补 y/N，平台会自动应答。",
         "inputSchema": {
@@ -151,5 +178,7 @@ MCP_TOOLS = {
     "query_cloud_bill": query_cloud_bill,
     "transIP": transIP,
     "query_flow_traffic": query_flow_traffic,
+    "search_dedicated_line": search_dedicated_line,
+    "get_dedicated_line_detail": get_dedicated_line_detail,
     "create_change_order": create_change_order
 }

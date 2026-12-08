@@ -1,8 +1,13 @@
 import json
+import re
+
 import requests
 from config.config import Config
 from function_collector.func_search import func_fulltext, get_deviceslist, getfulltextDeviceGates_v4
-import re
+from function_collector.func_dedicated_line import (
+    get_dedicated_line_list as query_line_list,
+    get_dedicated_line_detail as query_line_detail
+)
 
 ip_reg = re.compile(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$")
 
@@ -194,6 +199,149 @@ def _ip_desc(search_ip, search_type="switch"):
         if isinstance(server_info, dict) and server_info:
             return server_info.get("prd_name") + "[{}]{}".format(server_info.get("devUserList"), server_info.get("prd_desc"))
     return ""
+
+
+def _json_result(data, msg="查询成功"):
+    """统一返回结构，与 func_cmdb 其它方法保持一致"""
+    return json.dumps({"code": 0, "msg": msg, "data": data}, ensure_ascii=False)
+
+
+LINE_TYPE_NAMES = {1: "IDC自有物理专线", 2: "云专线", 3: "企业带宽专线", 4: "IDC专线"}
+
+# 详情只透出可读字段；a_images/z_images/route_map 等 base64 大字段不在白名单内
+LINE_DETAIL_FIELDS = [
+    "id", "line_name", "line_type", "provider", "circuit_code", "bandwidth_mbps",
+    "cost", "distance", "a_end", "a_odf", "a_patch_cable",
+    "z_end", "z_odf", "z_patch_cable", "line_path", "remark",
+    "created_at", "updated_at",
+]
+
+
+def _brief_links(links):
+    """互联组压缩成可读的一行：设备+IP、端口、描述"""
+    result = []
+    for link in links or []:
+        result.append({
+            "link_name": link.get("link_name") or "",
+            "has_z_end": link.get("has_z_end"),
+            "a_side": "{} {}".format(link.get("a_device_name") or "", link.get("a_device_ip") or "").strip(),
+            "a_port": link.get("a_port_name") or "",
+            "a_port_desc": link.get("a_port_desc") or "",
+            "z_side": "{} {}".format(link.get("z_device_name") or "", link.get("z_device_ip") or "").strip(),
+            "z_port": link.get("z_port_name") or "",
+            "z_port_desc": link.get("z_port_desc") or "",
+            "remark": link.get("remark") or "",
+        })
+    return result
+
+
+def _line_brief(line):
+    """列表项：补上类型名称，去掉空值字段，保留互联组概要"""
+    item = dict(line)
+    try:
+        item["line_type_name"] = LINE_TYPE_NAMES.get(int(item.get("line_type")), "")
+    except (TypeError, ValueError):
+        item["line_type_name"] = ""
+    links = _brief_links(item.pop("links", None))
+    item["links"] = links
+    item["link_count"] = len(links)
+    item["single_end_count"] = len([l for l in links if l["has_z_end"] != 1])
+    return {k: v for k, v in item.items() if v not in (None, "")}
+
+
+def search_dedicated_line(circuit_code=None, line_name=None):
+    """
+    查询专线列表（对应 /api/dedicated_line/list）
+
+    只支持两种搜索条件：
+    :param circuit_code: 线路编码（运营商电路号/订单号），模糊匹配
+    :param line_name: 专线名称，模糊匹配
+    :return: JSON 字符串
+    """
+    query = {}
+    if circuit_code and str(circuit_code).strip():
+        query["circuit_code"] = str(circuit_code).strip()
+    if line_name and str(line_name).strip():
+        query["line_name"] = str(line_name).strip()
+
+    try:
+        result = query_line_list(query)
+        if not isinstance(result, dict) or result.get("status") != "success":
+            return json.dumps({
+                "code": -1,
+                "msg": (result or {}).get("message") or "查询失败",
+                "data": []
+            }, ensure_ascii=False)
+        lines = [_line_brief(line) for line in result.get("data") or []]
+        return _json_result(lines, "查询成功，共 {} 条".format(len(lines)))
+    except Exception as e:
+        return json.dumps({"code": -1, "msg": "查询专线列表失败: " + str(e), "data": []},
+                          ensure_ascii=False)
+
+
+def get_dedicated_line_detail(circuit_code=None, line_name=None):
+    """
+    查询专线详情（对应 /api/dedicated_line/detail），含两端信息、路径与互联组
+
+    按线路编码优先、专线名称次之定位；命中多条时返回候选列表，不猜。
+    只返回可读字段，图片（a_images/z_images）与路由图（route_map）等 base64 大字段直接丢弃。
+    :param circuit_code: 线路编码，精确匹配
+    :param line_name: 专线名称，模糊匹配
+    :return: JSON 字符串
+    """
+    keyword = str(circuit_code or "").strip()
+    name = str(line_name or "").strip()
+    if not keyword and not name:
+        return json.dumps({"code": -1, "msg": "请提供线路编码或专线名称", "data": None},
+                          ensure_ascii=False)
+
+    try:
+        query = {"circuit_code": keyword} if keyword else {"line_name": name}
+        listing = query_line_list(query)
+        if not isinstance(listing, dict) or listing.get("status") != "success":
+            return json.dumps({
+                "code": -1,
+                "msg": (listing or {}).get("message") or "查询失败",
+                "data": None
+            }, ensure_ascii=False)
+
+        rows = listing.get("data") or []
+        if keyword:
+            exact = [r for r in rows if str(r.get("circuit_code") or "") == keyword]
+            rows = exact or rows
+
+        if not rows:
+            return json.dumps({"code": 0, "msg": "未找到匹配的专线", "data": None},
+                              ensure_ascii=False)
+
+        if len(rows) > 1:
+            return json.dumps({
+                "code": 0,
+                "msg": "命中 {} 条专线，请用线路编码精确指定".format(len(rows)),
+                "data": [_line_brief(r) for r in rows]
+            }, ensure_ascii=False)
+
+        detail = query_line_detail({"id": rows[0]["id"]})
+        if not isinstance(detail, dict) or detail.get("status") != "success":
+            return json.dumps({
+                "code": -1,
+                "msg": (detail or {}).get("message") or "查询详情失败",
+                "data": None
+            }, ensure_ascii=False)
+
+        # 白名单取字段：图片/路由图等大字段天然不会被带出
+        data = detail.get("data") or {}
+        item = {key: data.get(key) for key in LINE_DETAIL_FIELDS}
+        try:
+            item["line_type_name"] = LINE_TYPE_NAMES.get(int(item.get("line_type")), "")
+        except (TypeError, ValueError):
+            item["line_type_name"] = ""
+        item["links"] = _brief_links(data.get("links") or [])
+        item = {k: v for k, v in item.items() if v not in (None, "")}
+        return _json_result(item)
+    except Exception as e:
+        return json.dumps({"code": -1, "msg": "查询专线详情失败: " + str(e), "data": None},
+                          ensure_ascii=False)
 
 
 if __name__ == '__main__':

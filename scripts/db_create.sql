@@ -929,8 +929,8 @@ CREATE TABLE wifi_map_ap (
 
 -- ============================================
 -- 8. 专线台账
--- 说明: 三类专线共用一张表, line_type 区分
---       1=IDC自有物理专线 2=云专线 3=企业带宽专线
+-- 说明: 各类专线共用一张表, line_type 区分
+--       1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线
 --       Z 端/路径/路由图/成本 仅物理专线使用, 条件校验在应用层
 --       图片以 base64 存库, 列表接口禁止 SELECT *(a_images/z_images/route_map)
 -- ============================================
@@ -938,7 +938,7 @@ DROP TABLE IF EXISTS dedicated_line;
 CREATE TABLE dedicated_line (
     id            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
     line_name     VARCHAR(128) NOT NULL COMMENT '专线名称',
-    line_type     TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线',
+    line_type     TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线',
     provider      VARCHAR(64)  DEFAULT NULL COMMENT '供应商(运营商/云厂商)',
     circuit_code  VARCHAR(64)  DEFAULT NULL COMMENT '线路编码(电路号/订单号)',
     bandwidth_mbps INT         DEFAULT NULL COMMENT '带宽(Mbps)',
