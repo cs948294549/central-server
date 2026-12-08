@@ -6,7 +6,6 @@ from function_collector.func_dedicated_line import (
     delete_dedicated_line,
     get_dedicated_line_list,
     get_dedicated_line_detail,
-    get_link_port_state,
 )
 import logging
 
@@ -89,16 +88,4 @@ def delete_line():
         return _respond(delete_dedicated_line(data), success_message="删除成功")
     except Exception as e:
         logger.error(f"删除专线异常: {e}")
-        return APIResponse.server_error(message="接口异常，异常原因:{}".format(str(e)))
-
-
-@dedicated_line_bp.route('/port_state', methods=['POST'])
-def port_state():
-    """查询互联组两端实时端口状态（取自 ports 表，不落专线表）"""
-    try:
-        data = request.json or {}
-        logger.info(f"{str(g.user)}查询专线端口状态，互联组数{len(data.get('links') or [])}")
-        return _respond(get_link_port_state(data))
-    except Exception as e:
-        logger.error(f"查询专线端口状态异常: {e}")
         return APIResponse.server_error(message="接口异常，异常原因:{}".format(str(e)))

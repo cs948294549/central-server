@@ -149,7 +149,7 @@ class DedicatedLineDB(mysqldb_netops):
             sql = """SELECT l.id, l.line_name, l.line_type, l.provider, l.circuit_code, l.bandwidth_mbps,
                      l.a_end, l.a_odf, l.a_patch_cable, l.z_end, l.z_odf, l.z_patch_cable,
                      l.line_path, l.distance, l.cost, l.remark, l.created_at, l.updated_at
-                     FROM dedicated_line l""" + where + " ORDER BY l.id DESC"
+                     FROM dedicated_line l""" + where + " ORDER BY l.line_name ASC, l.id ASC"
             proper = ["id", "line_name", "line_type", "provider", "circuit_code", "bandwidth_mbps",
                       "a_end", "a_odf", "a_patch_cable", "z_end", "z_odf", "z_patch_cable",
                       "line_path", "distance", "cost", "remark", "created_at", "updated_at"]
@@ -232,18 +232,6 @@ class DedicatedLineDB(mysqldb_netops):
                 link[proper[num]] = _fmt(row[num])
             links.append(link)
         return links
-
-    def get_lines_by_ids(self, line_ids):
-        """按 id 批量查询专线，返回 {id: row}，供反查端口归属使用"""
-        if not line_ids:
-            return {}
-        placeholders = ",".join(["%s"] * len(line_ids))
-        self.cursor.execute(
-            "SELECT id, line_name, line_type, provider, circuit_code FROM dedicated_line WHERE id IN (" +
-            placeholders + ")", line_ids
-        )
-        proper = ["id", "line_name", "line_type", "provider", "circuit_code"]
-        return {row[0]: {proper[n]: _fmt(row[n]) for n in range(len(proper))} for row in self.cursor.fetchall()}
 
     # ==================== 写入 ====================
 
@@ -362,47 +350,6 @@ class DedicatedLineDB(mysqldb_netops):
         sql = "UPDATE dedicated_line_link SET " + \
               ", ".join([col + " = %s" for col in LINK_COLUMNS]) + " WHERE id = %s AND line_id = %s"
         self.cursor.execute(sql, values)
-
-    # ==================== 端口状态（实时数据不落专线表，来自采集的 ports 表） ====================
-
-    def get_ports(self, items):
-        """
-        按 (ip, port_id) 优先、退回 (ip, if_name) 批量查询端口采集状态
-        items: [{"ip": ..., "port_id": ..., "if_name": ...}, ...]
-        返回 [{"ip","port_id","if_name","oper_statu","admin_statu","speed","alias","timestamp"}, ...]
-        """
-        if not items:
-            return []
-        try:
-            conditions = []
-            params = []
-            for item in items:
-                ip = item.get("ip")
-                if not ip:
-                    continue
-                if item.get("port_id") not in (None, ""):
-                    conditions.append("(ip = %s AND port_id = %s)")
-                    params.extend([ip, item["port_id"]])
-                elif item.get("if_name"):
-                    conditions.append("(ip = %s AND if_name = %s)")
-                    params.extend([ip, item["if_name"]])
-            if not conditions:
-                return []
-
-            sql = """SELECT ip, port_id, if_name, speed, admin_statu, oper_statu, alias, timestamp
-                     FROM ports WHERE """ + " OR ".join(conditions)
-            proper = ["ip", "port_id", "if_name", "speed", "admin_statu", "oper_statu", "alias", "timestamp"]
-            self.cursor.execute(sql, params)
-            results = []
-            for row in self.cursor.fetchall():
-                results.append({proper[n]: _fmt(row[n]) for n in range(len(proper))})
-            return results
-        except Exception as err:
-            logger.error("======DedicatedLineDB get_ports error========\n{}".format(str(err)))
-            return "failed"
-        finally:
-            self.cursor.close()
-            self.conn.close()
 
 
 def _link_value(link, col):

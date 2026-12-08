@@ -236,7 +236,12 @@ def _merge_folders(tree):
     if members == "failed":
         return tree
 
-    member_map = {m["ip"] + "_" + m["mask"]: int(m["folder_id"]) for m in members}
+    # 成员表里的历史脏数据可能带前后空格（如 mask='24 '），拼 key 前统一去空格，
+    # 保证和树节点 id（ip_mask，来自 ipam_net 的规范化值）对得上
+    member_map = {}
+    for m in members:
+        key = str(m["ip"]).strip() + "_" + str(m["mask"]).strip()
+        member_map[key] = int(m["folder_id"])
     groups = {}
     for f in folders:  # 已按 sort, id 排序
         groups[int(f["id"])] = {
@@ -309,11 +314,21 @@ def move_tree_folder_member(data):
     nets = data["nets"]
     if not isinstance(nets, list) or len(nets) == 0:
         return "failed"
+
+    # 统一去空格：文件夹成员表的 (ip, mask) 必须与 ipam_net 里的规范化值一致，
+    # 否则 _merge_folders 用 ip_mask 拼 key 匹配不上树节点，网段会显示在文件夹外
+    normalized = []
     for n in nets:
-        if not isinstance(n, dict) or "ip" not in n or "mask" not in n:
+        if not isinstance(n, dict):
             return "failed"
+        ip = str(n.get("ip") or "").strip()
+        mask = str(n.get("mask") or "").strip()
+        if not ip or not mask:
+            return "failed"
+        normalized.append({"ip": ip, "mask": mask})
+
     db = IpamDB()
-    result = db.move_folder_member(data["folder_id"], nets)
+    result = db.move_folder_member(data["folder_id"], normalized)
     return result
 
 

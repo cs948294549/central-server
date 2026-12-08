@@ -472,9 +472,13 @@ class IpamDB(mysqldb_netops):
     def move_folder_member(self, folder_id, nets):
         """批量移入文件夹；folder_id 为空表示移出"""
         try:
+            # 去空格：(ip, mask) 要和 ipam_net 里的规范化值严格一致，否则树按
+            # ip_mask 匹配不到成员记录，网段会落回「未分组」
+            nets = [{"ip": str(n["ip"]).strip(), "mask": str(n["mask"]).strip()} for n in nets]
+
             if folder_id in (None, ""):
                 sql = "DELETE FROM ipam_tree_folder_member WHERE ip = %s AND mask = %s"
-                params_list = [(n["ip"], str(n["mask"])) for n in nets]
+                params_list = [(n["ip"], n["mask"]) for n in nets]
             else:
                 timestamp = str(int(time.time()))
                 sql = '''INSERT INTO ipam_tree_folder_member (ip, mask, folder_id, update_time)
@@ -482,7 +486,7 @@ class IpamDB(mysqldb_netops):
                          ON DUPLICATE KEY UPDATE
                          folder_id = VALUES(folder_id),
                          update_time = VALUES(update_time)'''
-                params_list = [(n["ip"], str(n["mask"]), int(folder_id), timestamp) for n in nets]
+                params_list = [(n["ip"], n["mask"], int(folder_id), timestamp) for n in nets]
 
             self.cursor.executemany(sql, params_list)
             self.conn.commit()
