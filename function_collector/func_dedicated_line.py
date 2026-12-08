@@ -10,17 +10,13 @@ LINE_TYPE_CLOUD = 2
 LINE_TYPE_BANDWIDTH = 3
 VALID_LINE_TYPES = (LINE_TYPE_PHYSICAL, LINE_TYPE_CLOUD, LINE_TYPE_BANDWIDTH)
 
-# 只有物理专线维护 Z 端与路由信息，其余类型强制清空，避免留下无意义的空数据歧义
-Z_END_FIELDS = ["z_end", "z_odf", "z_patch_cable", "z_images"]
-ROUTE_FIELDS = ["line_path", "distance", "route_map"]
-
 
 def _fail(message):
     return {"status": "failed", "data": None, "message": message}
 
 
 def _normalize_line(data):
-    """类型条件字段归一：运营商专线清空 Z 端和路由信息"""
+    """字段归一：只做类型转换，不对任何业务字段做清空处理"""
     try:
         line_type = int(data.get("line_type"))
     except (TypeError, ValueError):
@@ -29,13 +25,7 @@ def _normalize_line(data):
     if line_type not in VALID_LINE_TYPES:
         return "专线类型不合法"
 
-    if line_type != LINE_TYPE_PHYSICAL:
-        for key in Z_END_FIELDS + ROUTE_FIELDS:
-            data[key] = [] if key.endswith("_images") else ""
-
-    for key in ("a_images", "z_images"):
-        if not isinstance(data.get(key), (list, tuple)):
-            data[key] = []
+    # 数值列收到空串会写入失败，统一转 None
     for key in ("bandwidth_mbps", "cost"):
         if data.get(key) in ("", None):
             data[key] = None
