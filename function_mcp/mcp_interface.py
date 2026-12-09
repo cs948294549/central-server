@@ -5,6 +5,8 @@ from function_mcp.func_cmdb import (
     search_dedicated_line, get_dedicated_line_detail
 )
 from function_mcp.func_flow import query_flow_traffic
+from function_mcp.func_zabbix_flow import query_zabbix_port_traffic
+from function_collector.func_search import get_ex_portinfo
 
 
 # --------------------------
@@ -100,14 +102,44 @@ MCP_TOOLS_prompt = [
     },
     {
         "name": "query_flow_traffic",
-        "description": "查询某个网络出口最近 15 分钟的明细 IP 大流量统计（基于 esflow/ElastiFlow）。按源 IP（出方向）和目的 IP（入方向）分别汇总 Top N 的流量、包数、flow 条数及占比，并自动为每个 IP 补上 CMDB 归属描述。用于排查出口大流量 IP、定位异常占用带宽的服务器。",
+        "description": "查询某个网络出口的明细 IP 大流量统计（基于 esflow/ElastiFlow）。按源 IP（出方向）和目的 IP（入方向）分别汇总 Top N 的流量、包数、flow 条数及占比，并自动为每个 IP 补上 CMDB 归属描述。用于排查出口大流量 IP、定位异常占用带宽的服务器。默认查询最近 30 分钟；需要查指定时间段时传 time_min / time_max（北京时间），或传 last_minutes 查最近 N 分钟。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "group": {"type": "string", "description": "出口分组名，默认“博兴出口”，可选：博兴出口/博兴入口 / M5机房出口 / M5机房入口"},
-                "top_n": {"type": "integer", "description": "每个方向返回前 N 个 IP，默认 5"}
+                "top_n": {"type": "integer", "description": "每个方向返回前 N 个 IP，默认 5"},
+                "last_minutes": {"type": "integer", "description": "查询最近 N 分钟，默认 30；传了 time_min 时忽略此项"},
+                "time_min": {"type": "string", "description": "起始时间，北京时间，格式如 2026-12-09 08:00 或 2026-12-09T08:00:00"},
+                "time_max": {"type": "string", "description": "结束时间，北京时间，格式同 time_min；只传 time_min 时默认到当前时刻"}
             },
             "required": []
+        }
+    },
+    {
+        "name": "query_zabbix_port_traffic",
+        "description": "查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数，字节级更准，适合和 esflow 明细流对账）。按方向返回 峰值/均值/折算总字节数，以及 Top N 峰值采样点。默认查最近 60 分钟；需要查指定时间段时传 start_time / end_time（北京时间）。port_id 是 Zabbix 监控项 net.if.in[<port_id>] 里的接口索引，不是 ifIndex，可先用 get_zabbix_host 查设备挂载的监控项。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "host": {"type": "string", "description": "设备名（Zabbix 中的 host），如 pcs1_dc07_m01"},
+                "port_id": {"type": "string", "description": "接口索引，如 436231168（net.if.in[436231168] 里的编号）"},
+                "last_minutes": {"type": "integer", "description": "查询最近 N 分钟，默认 60；传了 start_time 时忽略"},
+                "start_time": {"type": "string", "description": "起始时间，北京时间，格式如 2026-12-09 04:00 或 2026-12-09T04:00:00"},
+                "end_time": {"type": "string", "description": "结束时间，北京时间，格式同 start_time；不传默认当前时刻"},
+                "top_n": {"type": "integer", "description": "每个方向返回前 N 个峰值采样点，默认 10"}
+            },
+            "required": ["host", "port_id"]
+        }
+    },
+    {
+        "name": "get_ex_portinfo",
+        "description": "按设备 IP 返回该设备的完整端口列表（含 port_id、接口名 if_name、速率、光模块/链路状态、管理状态、接口别名、对端 LLDP 邻居、三层网关 IP 等）。port_id 可直接作为 query_zabbix_port_traffic 的 port_id 参数使用。适合在不知道接口索引时，先按 IP 查到端口表再定位接口；只需单台设备时使用。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "ip": {"type": "string", "description": "设备管理 IP，如 10.39.224.11"}
+            },
+            "required": ["ip"]
         }
     },
     {
@@ -178,6 +210,8 @@ MCP_TOOLS = {
     "query_cloud_bill": query_cloud_bill,
     "transIP": transIP,
     "query_flow_traffic": query_flow_traffic,
+    "query_zabbix_port_traffic": query_zabbix_port_traffic,
+    "get_ex_portinfo": get_ex_portinfo,
     "search_dedicated_line": search_dedicated_line,
     "get_dedicated_line_detail": get_dedicated_line_detail,
     "create_change_order": create_change_order

@@ -84,11 +84,14 @@ def iso_utc(dt):
 
 
 def local_iso(value):
-    """把北京时间字符串 / ISO 时间戳补成毫秒精度的 ISO8601，便于直接拼进查询。"""
+    """把北京时间字符串 / ISO 时间戳补成毫秒精度的 ISO8601，便于直接拼进查询。
+
+    不带时区的输入按北京时间(SHANGHAI)解释，不能直接当 UTC 拼 Z —— 否则整体偏 8 小时。
+    """
     dt = datetime.fromisoformat(value)
-    if dt.tzinfo is not None:  # 带时区的按 UTC 归一到毫秒
-        return iso_utc(dt)
-    return dt.strftime("%Y-%m-%dT%H:%M:%S.") + f"{dt.microsecond // 1000:03d}Z"
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=SHANGHAI)
+    return iso_utc(dt)
 
 
 def to_local(iso_str):
@@ -293,17 +296,24 @@ def table_text(title, data, total_bytes):
 
 # ---------------------------- MCP 入口 ----------------------------
 
-def query_flow_traffic(group=None, top_n=None):
+def query_flow_traffic(group=None, top_n=None, last_minutes=None, time_min=None, time_max=None):
     """
-    查询某个出口最近 15 分钟的明细 IP 流量统计（按源 IP / 目的 IP Top N 汇总）。
+    查询某个出口的明细 IP 流量统计（按源 IP / 目的 IP Top N 汇总）。
 
-    :param group: 出口分组名，默认"博兴出口"；可选：博兴出口 / M5机房出口 / M5到博兴
+    默认查最近 30 分钟；需要查指定时间时传 time_min / time_max（北京时间，左闭右开区间），
+    也可以只传 last_minutes 查最近 N 分钟。time_min 优先于 last_minutes。
+
+    :param group: 出口分组名，默认"博兴出口"；可选：博兴出口 / 博兴入口 / M5机房出口 / M5机房入口
     :param top_n: 每个方向返回前 N 个 IP，默认 5
+    :param last_minutes: 最近 N 分钟；不传 time_min 时生效，默认 30
+    :param time_min: 起始时间，北京时间，如 2026-12-09 08:00 或 2026-12-09T08:00:00
+    :param time_max: 结束时间，北京时间，格式同 time_min；只传 time_min 时默认到当前
     :return: 报表文本（每个 IP 已补上 CMDB 归属描述）
     """
     group = group or DEFAULT_GROUP
     try:
-        result = query_traffic(group, top_n=top_n)
+        result = query_traffic(group, last_minutes=last_minutes,
+                               time_min=time_min, time_max=time_max, top_n=top_n)
     except Exception as e:
         return f"查询失败 [{group}]: {type(e).__name__}: {e}"
     return transIP(format_traffic(result), search_type="server")
@@ -311,5 +321,6 @@ def query_flow_traffic(group=None, top_n=None):
 
 if __name__ == '__main__':
     # 博兴出口 M5机房出口
-    test = query_flow_traffic(group="博兴入口", top_n=10)
+    test = query_flow_traffic(group="博兴入口", top_n=10,
+                              time_min="2026-12-09 04:00", time_max="2026-12-09 04:30")
     print(test)
