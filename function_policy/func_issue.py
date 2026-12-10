@@ -616,7 +616,7 @@ def build_device_commands(record, diff, encoder, sections, entry_diff_applier):
     return {"cmd_exec": cmd_exec, "cmd_roll": cmd_roll}
 
 
-def create_change_order(issue_ids, username, title=None):
+def create_change_order(issue_ids, username, title=None, descrip=None):
     """
     根据问题处理记录创建变更工单
 
@@ -625,6 +625,7 @@ def create_change_order(issue_ids, username, title=None):
     :param issue_ids: 问题处理记录ID列表
     :param username: 创建人
     :param title: 工单标题（可选，不提供则自动生成）
+    :param descrip: 工单描述（可选，不提供则自动生成）
     :return: {"success": bool, "data": {"op_id": str}, "message": str}
     """
     try:
@@ -667,7 +668,7 @@ def create_change_order(issue_ids, username, title=None):
         # 3. 准备工单基本信息
         order_data = {
             "title": title if title else f"{type_label}配置变更-{len(issue_records)}台设备",
-            "descrip": f"根据 {len(issue_records)} 条问题记录创建的变更工单（对象类型: {type_label}）",
+            "descrip": descrip if descrip else f"根据 {len(issue_records)} 条问题记录创建的变更工单（对象类型: {type_label}）",
             "op_type": "2"
         }
 

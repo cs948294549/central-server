@@ -193,7 +193,7 @@ def create_change_order():
         if not issue_ids:
             return APIResponse.param_error(message="缺少参数: issue_ids 或 standard_id+device_ip")
 
-        result = func_issue.create_change_order(issue_ids, _get_username(), data.get("title"))
+        result = func_issue.create_change_order(issue_ids, _get_username(), data.get("title"), data.get("descrip"))
 
         if result.get("success"):
             return APIResponse.success(data=result.get("data"), message=result.get("message", "工单创建成功"))
