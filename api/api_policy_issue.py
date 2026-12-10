@@ -73,25 +73,6 @@ def delete_issue():
         return APIResponse.server_error(message=f"删除失败: {str(e)}")
 
 
-@policy_issue_bp.route('/update_status', methods=['POST'])
-def update_issue_status():
-    """更新问题处理记录状态，标记 completed 时按对象类型触发回采"""
-    try:
-        data = request.json or {}
-        if "id" not in data or "status" not in data:
-            return APIResponse.param_error(message="缺少参数: id 或 status")
-
-        result = func_issue.change_issue_status(data)
-
-        if result.get("success"):
-            return APIResponse.success(message=result.get("message", "状态更新成功"))
-        return APIResponse.error(message=result.get("message", "状态更新失败"))
-
-    except Exception as e:
-        logger.error(f"更新问题处理记录状态失败: {e}", exc_info=True)
-        return APIResponse.server_error(message=f"更新失败: {str(e)}")
-
-
 @policy_issue_bp.route('/batch_update_status', methods=['POST'])
 def batch_update_issue_status():
     """批量更新问题处理记录状态，标记 completed 时并发触发回采"""

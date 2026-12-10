@@ -203,59 +203,6 @@ class PolicyIssueDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
-    def updateIssueRecordStatus(self, data):
-        """
-        更新问题处理记录状态
-        :param data: {id, status, change_ticket_id, processed_at, remark}
-        :return: affected rows或"failed"
-        """
-        try:
-            if "id" not in data.keys():
-                logger.error("参数不足: id")
-                return "failed"
-
-            data = waf(data)
-
-            update_fields = []
-            params = []
-
-            if "status" in data.keys():
-                update_fields.append("status=%s")
-                params.append(data["status"])
-
-            if "change_ticket_id" in data.keys():
-                update_fields.append("change_ticket_id=%s")
-                params.append(data["change_ticket_id"])
-
-            if "processed_at" in data.keys():
-                update_fields.append("processed_at=%s")
-                params.append(data["processed_at"])
-
-            if "remark" in data.keys():
-                update_fields.append("remark=%s")
-                params.append(data["remark"])
-
-            if len(update_fields) == 0:
-                logger.error("没有需要更新的字段")
-                return "failed"
-
-            params.append(data["id"])
-
-            sql = "UPDATE policy_issue_records SET " + ", ".join(update_fields) + " WHERE id=%s"
-
-            self.cursor.execute(sql, tuple(params))
-            self.conn.commit()
-
-            return self.cursor.rowcount
-
-        except Exception as err:
-            logger.error("======PolicyIssueDB updateIssueRecordStatus error========\n{}".format(str(err)))
-            self.conn.rollback()
-            return "failed"
-        finally:
-            self.cursor.close()
-            self.conn.close()
-
     def deleteIssueRecord(self, data):
         """
         删除问题处理记录
@@ -277,34 +224,6 @@ class PolicyIssueDB(mysqldb_netops):
 
         except Exception as err:
             logger.error("======PolicyIssueDB deleteIssueRecord error========\n{}".format(str(err)))
-            self.conn.rollback()
-            return "failed"
-        finally:
-            self.cursor.close()
-            self.conn.close()
-
-    def updateIssueStatus(self, data):
-        """
-        更新问题处理记录状态
-        :param data: {id, status}
-        :return: affected rows或"failed"
-        """
-        try:
-            if "id" not in data.keys() or "status" not in data.keys():
-                logger.error("参数不足: id 或 status")
-                return "failed"
-
-            data = waf(data)
-
-            sql = "UPDATE policy_issue_records SET status=%s, processed_at=%s WHERE id=%s"
-            current_time = int(time.time())
-            self.cursor.execute(sql, (data["status"], current_time, data["id"]))
-            self.conn.commit()
-
-            return self.cursor.rowcount
-
-        except Exception as err:
-            logger.error("======PolicyIssueDB updateIssueStatus error========\n{}".format(str(err)))
             self.conn.rollback()
             return "failed"
         finally:
@@ -336,6 +255,36 @@ class PolicyIssueDB(mysqldb_netops):
 
         except Exception as err:
             logger.error("======PolicyIssueDB batchUpdateIssueStatus error========\n{}".format(str(err)))
+            self.conn.rollback()
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def batchUpdateIssueTicket(self, data):
+        """
+        批量回写问题处理记录的变更工单ID（一条 SQL 更新多条）
+        :param data: {ids: [id, ...], change_ticket_id}
+        :return: affected rows或"failed"
+        """
+        try:
+            if "ids" not in data.keys() or "change_ticket_id" not in data.keys():
+                logger.error("参数不足: ids 或 change_ticket_id")
+                return "failed"
+
+            ids = [i for i in data["ids"] if i is not None]
+            if not ids:
+                return 0
+
+            placeholders = ", ".join(["%s"] * len(ids))
+            sql = "UPDATE policy_issue_records SET change_ticket_id=%s WHERE id IN ({})".format(placeholders)
+            self.cursor.execute(sql, tuple([data["change_ticket_id"]] + ids))
+            self.conn.commit()
+
+            return self.cursor.rowcount
+
+        except Exception as err:
+            logger.error("======PolicyIssueDB batchUpdateIssueTicket error========\n{}".format(str(err)))
             self.conn.rollback()
             return "failed"
         finally:

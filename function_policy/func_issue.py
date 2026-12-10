@@ -200,43 +200,6 @@ def _batch_recollect(device_pairs):
     return result
 
 
-def change_issue_status(data):
-    """
-    更新问题处理记录状态（统一接口用）
-    :param data: {id, status}
-    :return: {success: bool, message: str}
-    """
-    try:
-        if not data or "id" not in data or "status" not in data:
-            return {"success": False, "message": "缺少参数: id 或 status"}
-
-        status = data["status"]
-        if status not in ('pending', 'processing', 'completed', 'ignored'):
-            return {"success": False, "message": "无效的状态值"}
-
-        db = PolicyIssueDB()
-        record = db.getIssueRecordDetail({"id": data["id"]})
-
-        if record == "failed":
-            return {"success": False, "message": "记录不存在"}
-
-        db = PolicyIssueDB()
-        result = db.updateIssueStatus({"id": data["id"], "status": status})
-
-        if result == "failed" or result <= 0:
-            return {"success": False, "message": "更新失败，记录可能不存在"}
-
-        # 标记完成后回采，确认设备配置是否已与标准一致
-        if status == "completed" and record.get("device_ip"):
-            _recollect_by_object_type(record.get("object_type"), record["device_ip"])
-
-        return {"success": True, "message": "状态更新成功"}
-
-    except Exception as err:
-        logger.error(f"更新问题处理记录状态失败: {err}")
-        return {"success": False, "message": f"更新失败: {str(err)}"}
-
-
 def batch_change_issue_status(data):
     """
     批量更新问题处理记录状态（一条 SQL 更新多条记录）
@@ -731,6 +694,21 @@ def create_change_order(issue_ids, username, title=None, descrip=None):
 
         # 5. 调用通用工单创建方法
         result = create_order_with_devices(order_data, devices_data, username)
+
+        # 工单创建成功后，把工单ID回写到问题记录，避免重复建单
+        if result.get("success"):
+            op_id = (result.get("data") or {}).get("op_id")
+            if op_id:
+                # 每次库方法调用都会关闭连接，需要新实例
+                update_db = PolicyIssueDB()
+                affected = update_db.batchUpdateIssueTicket({
+                    "ids": [record.get("id") for record in issue_records],
+                    "change_ticket_id": op_id
+                })
+                if affected == "failed":
+                    logger.error(f"回写工单ID失败，工单 {op_id}，问题记录: {[r.get('id') for r in issue_records]}")
+                else:
+                    logger.info(f"工单 {op_id} 创建成功，回写 {affected}/{len(issue_records)} 条问题记录的 change_ticket_id")
 
         if failed_devices and result.get("success"):
             result["message"] += f"，配置生成失败: {', '.join(failed_devices)}"
