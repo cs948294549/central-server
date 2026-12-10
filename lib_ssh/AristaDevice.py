@@ -1,4 +1,4 @@
-from lib_ssh.SSHDeviceBase import SSHDeviceBase
+from lib_ssh.SSHDeviceBase import SSHDeviceBase, InteractiveAnswer
 import re
 import logging
 
@@ -8,12 +8,17 @@ class AristaDevice(SSHDeviceBase):
     def __init__(self, host, username, password):
         init_prompt = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
 
+        self.cmd_prompt = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
+
         self.error_prompts = [
             "Invalid input",
             "Incomplete command",
             "Authorization denied"
         ]
-        self.next_prompts = []
+        self.next_prompts = [
+            # 文件名/路径确认，回车取默认值
+            InteractiveAnswer("]?", answer="", desc="default-value"),
+        ]
 
         super().__init__(host, username, password, port=22, connect_timeout=15, timeout=10, init_prompt=init_prompt)
 
@@ -34,32 +39,3 @@ class AristaDevice(SSHDeviceBase):
             self._send_command("end")
             status_init = reg_init.findall(self.current_prompt)
             status_enable = reg_enable.findall(self.current_prompt)
-
-
-    def _send_command(self, command):
-        logger.info("设备{} 配置-执行命令{}".format(self.host, command))
-        self.ssh_shell.sendall((command + "\n").encode('utf-8'))
-        reg_prompt = re.compile(r"[a-zA-Z0-9_()/:.+-]+?#$")
-        cmd_cache = ''
-        while True:
-            try:
-                line = self.ssh_shell.recv(30000)
-                if line:
-                    cmd_cache += line.decode("utf-8", "ignore").replace("\r", "")
-                    last_line = cmd_cache.strip().split("\n")[-1]
-                    prompt = reg_prompt.findall(last_line)
-                    if len(prompt) > 0:
-                        self.current_prompt = prompt[0]
-                        cmd_cache = cmd_cache.replace(self.current_prompt, "")
-                        for error_prompt in self.error_prompts:
-                            if error_prompt in cmd_cache:
-                                return False, cmd_cache.strip()
-                        return prompt[0], cmd_cache.strip()
-                    else:
-                        if cmd_cache.strip().endswith("]?"):
-                            self.ssh_shell.sendall("\n".encode("utf-8", "ignore"))
-                else:
-                    break
-            except Exception as e:
-                logger.warning("设备{} 执行失败, 执行命令 {}， 失败原因{}".format(self.host, command, str(e)))
-                break

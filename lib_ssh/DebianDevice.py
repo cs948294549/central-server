@@ -1,4 +1,4 @@
-from lib_ssh.SSHDeviceBase import SSHDeviceBase
+from lib_ssh.SSHDeviceBase import SSHDeviceBase, InteractiveAnswer
 import re
 import logging
 
@@ -8,12 +8,18 @@ class DebianDevice(SSHDeviceBase):
     def __init__(self, host, username, password):
         init_prompt = re.compile(r"(.+[$#])$")
 
+        self.cmd_prompt = re.compile(r"(.+[$#])$")
+
         self.error_prompts = [
             "found at '^' position",
             "Permission denied"
         ]
         self.next_prompts = [
-            "[Y/N]"
+            InteractiveAnswer(
+                re.compile(r"\[Y/N]\s*:?\s*$", re.I),
+                answer="y",
+                exit_answer="n",
+                desc="[Y/N]"),
         ]
 
         super().__init__(host, username, password, port=22, connect_timeout=15, timeout=10, init_prompt=init_prompt)
@@ -23,36 +29,3 @@ class DebianDevice(SSHDeviceBase):
 
     def _new_terminal(self):
         pass
-
-
-    def _send_command(self, command):
-        logger.info("设备{} 配置-执行命令{}".format(self.host, command))
-        self.ssh_shell.sendall((command + "\n").encode('utf-8'))
-        reg_prompt = re.compile(r"(.+[$#])$")
-        cmd_cache = ''
-        while True:
-            try:
-                line = self.ssh_shell.recv(30000)
-                if line:
-                    cmd_cache += line.decode("utf-8", "ignore").replace("\r", "")
-                    last_line = cmd_cache.strip().split("\n")[-1]
-                    prompt = reg_prompt.findall(last_line)
-                    if len(prompt) > 0:
-                        self.current_prompt = prompt[0]
-                        cmd_cache = cmd_cache.replace(self.current_prompt, "")
-                        for error_prompt in self.error_prompts:
-                            if error_prompt in cmd_cache:
-                                return False, cmd_cache.strip()
-                        return prompt[0], cmd_cache.strip()
-                    else:
-                        for next_prompt in self.next_prompts:
-                            if next_prompt in cmd_cache:
-                                if command in ["quit", "return"]:
-                                    self.ssh_shell.sendall("n\n".encode("utf-8", "ignore"))
-                                else:
-                                    self.ssh_shell.sendall("y\n".encode("utf-8", "ignore"))
-                else:
-                    break
-            except Exception as e:
-                logger.warning("设备{} 执行失败, 执行命令 {}， 失败原因{}".format(self.host, command, str(e)))
-                break

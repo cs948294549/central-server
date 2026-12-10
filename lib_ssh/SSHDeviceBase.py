@@ -16,6 +16,41 @@ def _remove_control_characters(text):
     text = ''.join(char for char in text if ord(char) >= 32 or char in '\n\t')
     return text
 
+
+# 退出视图类命令，这类命令触发的二次确认通常要答"否"（放弃保存而不是保存）
+EXIT_COMMANDS = ("quit", "return", "exit", "end")
+
+
+class InteractiveAnswer:
+    """
+    一条交互提示应答规则：设备在命令执行过程中抛出提示词，按规则回填对应内容
+
+    Args:
+        pattern: 提示词。传字符串时按字面量匹配回显末尾；传已编译正则时直接用于匹配回显末尾
+        answer:  命中后发送的内容（不含换行，基类统一补 "\\n"）。空串表示只回车
+        exit_answer: 当前执行的是 EXIT_COMMANDS 中的命令时改发的内容，None 表示不区分
+        desc:    规则说明，仅用于日志
+    """
+
+    __slots__ = ("pattern", "answer", "exit_answer", "desc")
+
+    def __init__(self, pattern, answer="y", exit_answer=None, desc=""):
+        if isinstance(pattern, str):
+            # 字面量提示词：锚定到回显末尾，允许尾部残留空白
+            self.pattern = re.compile(re.escape(pattern) + r"\s*$", re.I)
+            self.desc = desc or pattern
+        else:
+            self.pattern = pattern
+            self.desc = desc or pattern.pattern
+        self.answer = answer
+        self.exit_answer = exit_answer
+
+    def answer_for(self, command):
+        if self.exit_answer is not None and command.strip().lower() in EXIT_COMMANDS:
+            return self.exit_answer
+        return self.answer
+
+
 class SSHDeviceBase(ABC):
     """
     SSH设备抽象基类
@@ -47,7 +82,19 @@ class SSHDeviceBase(ABC):
         self.client = None
         self.ssh_shell = None
         self.current_prompt = None
-        
+
+        # 子类未声明时给默认值，保证基类 _send_command 可用
+        if not hasattr(self, "error_prompts"):
+            self.error_prompts = []
+        if not hasattr(self, "next_prompts"):
+            self.next_prompts = []
+        if not hasattr(self, "cmd_prompt"):
+            # 命令执行中识别提示符的正则，默认与登录提示符一致
+            self.cmd_prompt = init_prompt
+        # 单条命令允许的交互应答次数上限，防止提示词不匹配时无限灌应答
+        if not hasattr(self, "max_interactive_answers"):
+            self.max_interactive_answers = 10
+
         # 先设置init_prompt属性，再调用_establish()
         if init_prompt:
             self.init_prompt = init_prompt
@@ -159,17 +206,98 @@ class SSHDeviceBase(ABC):
         """
         pass
 
-    @abstractmethod
+    def _prepare_command(self, command):
+        """
+        下发前对命令做厂商特定改写，默认原样返回
+        """
+        return command
+
+    def _check_error(self, output):
+        """
+        判断回显是否属于命令被设备拒绝，默认按 error_prompts 做包含匹配
+
+        Returns:
+            bool: True 表示命令失败
+        """
+        for error_prompt in self.error_prompts:
+            if error_prompt in output:
+                return True
+        return False
+
+    def _answer_interactive(self, command, pending, answered_count):
+        """
+        回显停在交互提示上时按 next_prompts 规则应答
+
+        规则按声明顺序匹配，命中第一条即停，所以具体规则要放在通用规则之前。
+        匹配只针对"上次应答之后新收到的回显"的末尾（规则正则自带 $ 锚定），
+        不对累积缓存做包含匹配，否则前一问的提示词会残留在缓存里，
+        导致后续每一问都被错误应答。
+
+        Args:
+            pending: 上次应答之后新收到的回显片段
+
+        Returns:
+            bool: True 表示已发送应答
+        """
+        tail = pending.strip()
+        if not tail:
+            return False
+
+        for rule in self.next_prompts:
+            if not rule.pattern.search(tail):
+                continue
+            if answered_count >= self.max_interactive_answers:
+                logger.warning(
+                    "设备{} 执行命令{} 交互应答已达上限{}，停止应答，当前提示{}".format(
+                        self.host, command, self.max_interactive_answers, rule.desc))
+                return False
+            answer = rule.answer_for(command)
+            logger.info("设备{} 执行命令{} 命中交互提示[{}]，应答{}".format(
+                self.host, command, rule.desc, repr(answer)))
+            self.ssh_shell.sendall((answer + "\n").encode("utf-8", "ignore"))
+            return True
+        return False
+
     def _send_command(self, command):
         """
-        内部方法，由子类继承使用
+        下发单条命令并读取回显，过程中按 next_prompts 自动应答交互提示
+
         Args:
             command: 要执行的命令
-            
+
         Returns:
-            tuple: (提示符, 命令输出) 或者 None（命令执行失败）
+            tuple: (提示符, 命令输出)；命令被设备拒绝时提示符为 False；
+            None 表示读不到回显（连接已失效），上层需重建连接
         """
-        pass
+        command = self._prepare_command(command)
+        logger.info("设备{} 配置-执行命令{}".format(self.host, command))
+        self.ssh_shell.sendall((command + "\n").encode('utf-8'))
+
+        cmd_cache = ''
+        answered_count = 0
+        # 已应答提示的截止位置，用于只拿新回显去匹配，避免老提示词反复命中
+        answered_offset = 0
+        while True:
+            try:
+                line = self.ssh_shell.recv(30000)
+                if not line:
+                    break
+                cmd_cache += line.decode("utf-8", "ignore").replace("\r", "")
+                last_line = cmd_cache.strip().split("\n")[-1]
+                prompt = self.cmd_prompt.findall(last_line)
+                if len(prompt) > 0:
+                    self.current_prompt = prompt[0]
+                    cmd_cache = cmd_cache.replace(self.current_prompt, "")
+                    if self._check_error(cmd_cache):
+                        return False, cmd_cache.strip()
+                    return prompt[0], cmd_cache.strip()
+
+                if self._answer_interactive(command, cmd_cache[answered_offset:], answered_count):
+                    answered_count += 1
+                    answered_offset = len(cmd_cache)
+            except Exception as e:
+                logger.warning("设备{} 执行失败, 执行命令 {}， 失败原因{}".format(self.host, command, str(e)))
+                break
 
     @abstractmethod
     def _new_terminal(self):

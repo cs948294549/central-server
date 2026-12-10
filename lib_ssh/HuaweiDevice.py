@@ -1,4 +1,4 @@
-from lib_ssh.SSHDeviceBase import SSHDeviceBase
+from lib_ssh.SSHDeviceBase import SSHDeviceBase, InteractiveAnswer
 import re
 import logging
 
@@ -8,9 +8,24 @@ class HuaweiDevice(SSHDeviceBase):
     def __init__(self, host, username, password):
         init_prompt = re.compile(r"<(.+?)>$")
 
+        self.cmd_prompt = re.compile(r"(?:^(?:HRP_[MS])?<.*?>$)|(?:^(?:HRP_[MS])?\[.*?]$)")
+
         self.error_prompts = [
             "found at '^' position",
             "Error:"
+        ]
+        self.next_prompts = [
+            # 配置文件名确认，回车沿用现有文件名
+            InteractiveAnswer(
+                re.compile(r"press the enter key\)\s*:\s*$", re.I),
+                answer="",
+                desc="save-filename"),
+            # 通用确认框：[Y/N]、[yes/no]、y/n 等变体
+            InteractiveAnswer(
+                re.compile(r"\[Y.*/.+].?\s*$", re.I),
+                answer="y",
+                exit_answer="n",
+                desc="[Y/N]"),
         ]
 
         super().__init__(host, username, password, port=22, connect_timeout=45, timeout=10, init_prompt=init_prompt)
@@ -28,36 +43,3 @@ class HuaweiDevice(SSHDeviceBase):
             logger.debug("设备{} 当前游标位置{}".format(self.host, self.current_prompt))
             self._send_command("return")
             status = self.init_prompt.findall(self.current_prompt)
-
-
-    def _send_command(self, command):
-        logger.info("设备{} 配置-执行命令{}".format(self.host, command))
-        self.ssh_shell.sendall((command + "\n").encode('utf-8'))
-        reg_prompt = re.compile(r"(?:^(?:HRP_[MS])?<.*?>$)|(?:^(?:HRP_[MS])?\[.*?]$)")
-        reg_y_n = re.compile(r"\[Y.*/.+].?$", re.I)
-        cmd_cache = ''
-        while True:
-            try:
-                line = self.ssh_shell.recv(30000)
-                if line:
-                    cmd_cache += line.decode("utf-8", "ignore").replace("\r", "")
-                    last_line = cmd_cache.strip().split("\n")[-1]
-                    prompt = reg_prompt.findall(last_line)
-                    if len(prompt) > 0:
-                        self.current_prompt = prompt[0]
-                        cmd_cache = cmd_cache.replace(self.current_prompt, "")
-                        for error_prompt in self.error_prompts:
-                            if error_prompt in cmd_cache:
-                                return False, cmd_cache.strip()
-                        return prompt[0], cmd_cache.strip()
-                    else:
-                        if reg_y_n.findall(cmd_cache.strip()):
-                            if command in ["quit", "return"]:
-                                self.ssh_shell.sendall("n\n".encode("utf-8", "ignore"))
-                            else:
-                                self.ssh_shell.sendall("y\n".encode("utf-8", "ignore"))
-                else:
-                    break
-            except Exception as e:
-                logger.warning("设备{} 执行失败, 执行命令 {}， 失败原因{}".format(self.host, command, str(e)))
-                break

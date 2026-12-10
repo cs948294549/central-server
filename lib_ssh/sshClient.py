@@ -194,7 +194,7 @@ class SSHConnectionPool:
                 return None
 
 
-        logger.info("更新pool数据完成====user: {} passwd:{}".format(self.username, self.password))
+        logger.info("更新pool数据完成====user: {} passwd:***".format(self.username, self.password))
         client = SSHClientFactory.create_client(
             host, self.username, self.password, vendor=vendor
         )
@@ -334,10 +334,10 @@ if __name__ == '__main__':
 
     logger = setup_logger()
 
-    iplist = ["172.19.1.21",]
+    iplist = ["172.25.1.112","172.24.250.15"]
 
     for ip in iplist:
-        a1 = run_ssh_command(host=ip, vendor='cisco_nx', commands=["conf t",'ntp server 10.1.1.9', 'end', "copy run start"])
+        a1 = run_ssh_command(host=ip, commands=["dis version"])
         print(a1)
 
 
