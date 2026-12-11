@@ -709,7 +709,7 @@ class CollectDB(mysqldb_netops):
         if not conditions:
             return "failed"
 
-        sql = '''select t_mac.ip,devices.sysname,t_mac.vlan_id,t_mac.mac_address,arps.arp_ip,t_mac.port_id,ports.if_name,t_mac.timestamp from
+        sql = '''select distinct t_mac.ip,devices.sysname,t_mac.vlan_id,t_mac.mac_address,arps.arp_ip,t_mac.port_id,ports.if_name,t_mac.timestamp from
         (select ip,vlan_id,mac_address,port_id,timestamp from macs where {}) t_mac
         join arps on arps.arp_mac=t_mac.mac_address
         join ports on ports.ip=t_mac.ip and ports.port_id=t_mac.port_id
