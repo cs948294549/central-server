@@ -11,6 +11,7 @@ CREATE TABLE dedicated_line (
     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     line_name VARCHAR(128) NOT NULL COMMENT '专线名称',
     line_type TINYINT UNSIGNED NOT NULL COMMENT '1=IDC自有物理专线 2=云专线 3=企业带宽专线 4=IDC专线 5=家庭宽带',
+    is_use TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '状态:0=使用中 1=废弃',
     provider VARCHAR(64) DEFAULT NULL COMMENT '供应商(运营商/云厂商)',
     circuit_code VARCHAR(64) DEFAULT NULL COMMENT '线路编码(电路号/订单号)',
     bandwidth_mbps INT DEFAULT NULL COMMENT '带宽(Mbps)',
@@ -51,7 +52,7 @@ CREATE TABLE dedicated_line_link (
 
 # 图片列只在大字段接口（详情）里返回，列表禁止 SELECT *
 LINE_COLUMNS = [
-    "line_name", "line_type", "provider", "circuit_code", "bandwidth_mbps",
+    "line_name", "line_type", "is_use", "provider", "circuit_code", "bandwidth_mbps",
     "a_end", "a_odf", "a_patch_cable", "a_images",
     "z_end", "z_odf", "z_patch_cable", "z_images",
     "line_path", "distance", "route_map", "cost", "remark",
@@ -123,6 +124,13 @@ class DedicatedLineDB(mysqldb_netops):
             if query.get("line_type") not in (None, ""):
                 conditions.append("l.line_type = %s")
                 params.append(int(query["line_type"]))
+            # 默认只返回使用中的专线；显式传 is_use=0/1 按状态过滤，传 all 返回全部
+            is_use = query.get("is_use")
+            if is_use in (None, ""):
+                conditions.append("l.is_use = 0")
+            elif str(is_use).strip().lower() != "all":
+                conditions.append("l.is_use = %s")
+                params.append(int(is_use))
 
             # 设备/IP、端口：按互联组反查，命中任一 A 端或 Z 端即可
             if query.get("device"):
@@ -146,11 +154,11 @@ class DedicatedLineDB(mysqldb_netops):
             if conditions:
                 where = " WHERE " + " AND ".join(conditions)
 
-            sql = """SELECT l.id, l.line_name, l.line_type, l.provider, l.circuit_code, l.bandwidth_mbps,
+            sql = """SELECT l.id, l.line_name, l.line_type, l.is_use, l.provider, l.circuit_code, l.bandwidth_mbps,
                      l.a_end, l.a_odf, l.a_patch_cable, l.z_end, l.z_odf, l.z_patch_cable,
                      l.line_path, l.distance, l.cost, l.remark, l.created_at, l.updated_at
                      FROM dedicated_line l""" + where + " ORDER BY l.line_name ASC, l.id ASC"
-            proper = ["id", "line_name", "line_type", "provider", "circuit_code", "bandwidth_mbps",
+            proper = ["id", "line_name", "line_type", "is_use", "provider", "circuit_code", "bandwidth_mbps",
                       "a_end", "a_odf", "a_patch_cable", "z_end", "z_odf", "z_patch_cable",
                       "line_path", "distance", "cost", "remark", "created_at", "updated_at"]
 
@@ -239,7 +247,8 @@ class DedicatedLineDB(mysqldb_netops):
         """新增专线及其互联组，单事务提交"""
         try:
             data = waf(data)
-            values = [data.get("line_name"), data.get("line_type"), data.get("provider"),
+            values = [data.get("line_name"), data.get("line_type"), _is_use_value(data.get("is_use")),
+                      data.get("provider"),
                       data.get("circuit_code"), data.get("bandwidth_mbps"),
                       data.get("a_end"), data.get("a_odf"), data.get("a_patch_cable"),
                       _dump_images(data.get("a_images")),
@@ -271,7 +280,8 @@ class DedicatedLineDB(mysqldb_netops):
         try:
             data = waf(data)
             line_id = data.get("id")
-            values = [data.get("line_name"), data.get("line_type"), data.get("provider"),
+            values = [data.get("line_name"), data.get("line_type"), _is_use_value(data.get("is_use")),
+                      data.get("provider"),
                       data.get("circuit_code"), data.get("bandwidth_mbps"),
                       data.get("a_end"), data.get("a_odf"), data.get("a_patch_cable"),
                       _dump_images(data.get("a_images")),
@@ -350,6 +360,11 @@ class DedicatedLineDB(mysqldb_netops):
         sql = "UPDATE dedicated_line_link SET " + \
               ", ".join([col + " = %s" for col in LINK_COLUMNS]) + " WHERE id = %s AND line_id = %s"
         self.cursor.execute(sql, values)
+
+
+def _is_use_value(value):
+    """is_use: 0=使用中 1=废弃，缺省按使用中处理"""
+    return 1 if str(value) == "1" else 0
 
 
 def _link_value(link, col):

@@ -297,6 +297,7 @@ def get_dedicated_line_detail(circuit_code=None, line_name=None):
                           ensure_ascii=False)
 
     try:
+        # 不传 is_use，按台账默认只查使用中的专线
         query = {"circuit_code": keyword} if keyword else {"line_name": name}
         listing = query_line_list(query)
         if not isinstance(listing, dict) or listing.get("status") != "success":

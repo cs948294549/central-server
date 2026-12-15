@@ -32,6 +32,18 @@ def _normalize_line(data):
     for key in ("bandwidth_mbps", "cost"):
         if data.get(key) in ("", None):
             data[key] = None
+
+    is_use = data.get("is_use")
+    if is_use in (None, ""):
+        data["is_use"] = 0
+    else:
+        try:
+            is_use = int(is_use)
+        except (TypeError, ValueError):
+            return "专线状态不合法"
+        if is_use not in (0, 1):
+            return "专线状态不合法"
+        data["is_use"] = is_use
     return ""
 
 
