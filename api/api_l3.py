@@ -1,7 +1,7 @@
-from flask import Blueprint
+from flask import Blueprint, request
 
 from api.api_response import APIResponse
-from function_policy.func_l3_topology import get_domains, get_domain_topology
+from function_policy.func_l3_topology import get_domains, get_domain_topology, get_domains_topology
 from function_policy.func_router import get_router_data
 import logging
 
@@ -18,6 +18,22 @@ def list_domains():
         return APIResponse.success(data=get_domains(), message="查询成功")
     except Exception as e:
         logger.error(f"查询 L3 域列表异常: {e}")
+        return APIResponse.server_error(message=f"接口异常: {str(e)}")
+
+
+@l3_bp.route('/topology', methods=['GET'])
+def multi_domain_topology():
+    """多域合并拓扑：?keys=dc07,dc09，跨域对端还原成目标域真实节点"""
+    try:
+        keys = [k.strip() for k in (request.args.get('keys') or '').split(',') if k.strip()]
+        if not keys:
+            return APIResponse.error(message="缺少 keys 参数")
+        data = get_domains_topology(keys)
+        if data is None:
+            return APIResponse.error(message="所选域不存在或没有采集数据")
+        return APIResponse.success(data=data, message="查询成功")
+    except Exception as e:
+        logger.error(f"查询 L3 多域拓扑异常: {e}")
         return APIResponse.server_error(message=f"接口异常: {str(e)}")
 
 

@@ -48,13 +48,13 @@ layer_rules:
   - priority: 100
     match_field: sysname
     pattern: 'csw\d+_'
-    layer_no: 3
+    layer_no: 4
     name_template: '核心层'
   # 骨干层：bbs / bbr
   - priority: 95
     match_field: sysname
     pattern: 'bb[sr]\d+_'
-    layer_no: 2
+    layer_no: 3
     name_template: '骨干层'
   # 出口 / 边界层：cbs / pcs / edr
   - priority: 91
@@ -76,23 +76,23 @@ layer_rules:
   - priority: 85
     match_field: sysname
     pattern: 'bds\d+_'
-    layer_no: 2
+    layer_no: 4
     name_template: '承载层'
   - priority: 80
     match_field: sysname
     pattern: 'dsw\d+_'
-    layer_no: 4
+    layer_no: 5
     name_template: '汇聚层'
   # 接入层：rsw / asw
   - priority: 71
     match_field: sysname
     pattern: 'rsw\d+_'
-    layer_no: 5
+    layer_no: 6
     name_template: '接入层'
   - priority: 70
     match_field: sysname
     pattern: 'asw\d+_'
-    layer_no: 5
+    layer_no: 6
     name_template: '楼间接入层'
   # 兜底：未命中规则 -> 标记 layer_missing，放到最底层
   - priority: 0
@@ -117,6 +117,30 @@ group_rules: []
 #       domain_key（inherit 跟本端域，或固定域） / layer_no（默认 0） / sort
 #       node_key_template / name_template / sub_template
 peer_rules:
+  # lvs 集群是服务器跑 BGP，不在交换机台账里，是特殊节点，直接按完整 AS 号固定归属
+  - priority: 120
+    match_asn: '^4200090150$'
+    dedupe_key: asn
+    domain_key: dc09
+    layer_no: 2
+    layer_name: 'lvs层'
+    sort: 10
+    node_key_template: '{domain}:peer:{key}'
+    name_template: 'lvs'
+    sub_template: 'AS{key} · 外网 LB'
+    description: 'dc09 lvs 公网集群：pcs / bds 的 BGP 对端'
+  - priority: 119
+    match_asn: '^4200090151$'
+    dedupe_key: asn
+    domain_key: dc09
+    layer_no: 2
+    layer_name: 'lvs层'
+    sort: 11
+    node_key_template: '{domain}:peer:{key}'
+    name_template: 'i-lvs'
+    sub_template: 'AS{key} · 内网 LB'
+    description: 'dc09 i-lvs 内网集群：bds 的 BGP 对端'
+
   # 按远端 AS 去重：同一 AS65107 无论多少 IP、从哪台设备看到的，合成一个节点
   - priority: 100
     match_asn: '.*'

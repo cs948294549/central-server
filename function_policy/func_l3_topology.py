@@ -203,7 +203,7 @@ def _layer_defs(cfg):
     labels = {no: " / ".join(ns) for no, ns in names.items()}
     for rule in _sorted_rules(cfg.get("peer_rules")):
         no = rule.get("layer_no", 0)
-        labels.setdefault(no, "外部域")
+        labels.setdefault(no, rule.get("layer_name") or "外部域")
     defs = {}
     for idx, no in enumerate(sorted(labels)):
         defs[no] = {
@@ -964,3 +964,114 @@ def get_domain_topology(key):
     view["origins"] = []
     view["prefixes"] = []
     return view
+
+
+def _merge_views(domains, selected):
+    """多域合并：跨域对端节点还原成目标域真实节点，会话端点跟着重映射"""
+    views = [domains[k] for k in selected]
+
+    # 目标域内部节点索引：ASN / 成员 IP → group_key
+    target_nodes = {}
+    for k in selected:
+        by_asn, by_ip = {}, {}
+        for n in domains[k]["nodes"]:
+            if n.get("external"):
+                continue
+            if n.get("asn") is not None:
+                by_asn.setdefault(str(n["asn"]), n["group_key"])
+            for m in n.get("members") or []:
+                if m.get("ip"):
+                    by_ip.setdefault(m["ip"], n["group_key"])
+        target_nodes[k] = (by_asn, by_ip)
+
+    remap = {}
+    nodes = []
+    seen_nodes = set()
+    for view in views:
+        for n in view["nodes"]:
+            cd = n.get("children_domain")
+            if n.get("external") and cd in target_nodes:
+                by_asn, by_ip = target_nodes[cd]
+                gk = None
+                if n.get("asn") is not None:
+                    gk = by_asn.get(str(n["asn"]))
+                if gk is None:
+                    peer_ip = n["group_key"].rsplit(":", 1)[-1]
+                    gk = by_ip.get(peer_ip)
+                if gk:
+                    remap[n["group_key"]] = gk
+                    continue
+            if n["group_key"] in seen_nodes:
+                continue
+            seen_nodes.add(n["group_key"])
+            nodes.append(dict(n))
+
+    sessions = []
+    by_pair = {}
+    for view in views:
+        for s in view["sessions"]:
+            a = remap.get(s["a"], s["a"])
+            b = remap.get(s["b"], s["b"])
+            if a == b:
+                continue
+            if a > b:
+                a, b = b, a
+            pair = (a, b, s.get("proto"))
+            if pair in by_pair:
+                existing = by_pair[pair]
+                if not existing.get("links_detail") and s.get("links_detail"):
+                    existing["links_detail"] = s["links_detail"]
+                    existing["links"] = s.get("links", existing.get("links"))
+                continue
+            ss = dict(s)
+            ss["a"], ss["b"] = a, b
+            by_pair[pair] = ss
+            sessions.append(ss)
+
+    layers = {}
+    for view in views:
+        for L in view["layers"]:
+            layers.setdefault(L.get("no"), dict(L))
+    layers = [layers[no] for no in sorted(layers, key=lambda x: (x is None, x))]
+
+    metrics = [view["domain"].get("metric") for view in views]
+    metric = "bgp" if "bgp" in metrics else (metrics[0] if metrics else "ospf")
+    config_ts = [view["domain"].get("config_ts") for view in views if view["domain"].get("config_ts")]
+    collect_ts = [view["domain"].get("collect_ts") for view in views if view["domain"].get("collect_ts")]
+    policies = {}
+    for view in views:
+        policies.update(view.get("policies") or {})
+
+    return {
+        "domain": {
+            "key": ",".join(selected),
+            "label": " + ".join(view["domain"].get("label") or view["domain"].get("key") for view in views),
+            "metric": metric,
+            "config_ts": max(config_ts) if config_ts else None,
+            "collect_ts": max(collect_ts) if collect_ts else None,
+            "device_count": sum(view["domain"].get("device_count") or 0 for view in views),
+        },
+        "layers": layers,
+        "nodes": nodes,
+        "sessions": sessions,
+        "origins": [],
+        "prefixes": [],
+        "policies": policies,
+    }
+
+
+def get_domains_topology(keys):
+    """多域合并视图；keys 中无效的域忽略，全部无效返回 None"""
+    domains = build_domains()
+    selected = []
+    for key in keys or []:
+        if key in domains and key not in selected:
+            selected.append(key)
+    if not selected:
+        return None
+    if len(selected) == 1:
+        view = domains[selected[0]]
+        view["origins"] = []
+        view["prefixes"] = []
+        return view
+    return _merge_views(domains, selected)
