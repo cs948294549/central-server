@@ -113,7 +113,10 @@ def _resolve_domain(fact, domain_rules):
 
 
 def _resolve_layer(fact, layer_rules):
-    """layer_rules 匹配 -> (layer_no, name, layer_missing)"""
+    """layer_rules 匹配 -> (layer_no, name, layer_missing, rule_key)
+
+    rule_key 用来区分同一 layer_no 下的不同规则（cbs / pcs 同在 1 层但是不同节点）
+    """
     for rule in _sorted_rules(layer_rules):
         m = _match_pattern(rule.get("pattern"), fact.get("sysname"))
         if not m:
@@ -121,8 +124,9 @@ def _resolve_layer(fact, layer_rules):
         layer_no = rule.get("layer_no")
         fallback = rule.get("pattern") == ".*"
         name = rule.get("name_template")
-        return layer_no, name, fallback
-    return None, None, True
+        rule_key = rule.get("group_key") or name or rule.get("pattern") or str(layer_no)
+        return layer_no, name, fallback, rule_key
+    return None, None, True, None
 
 
 def _resolve_peer(domain, asn, addr, peer_rules):
@@ -188,12 +192,15 @@ def _peer_from_rule(rule, domain, asn, addr):
 
 def _layer_defs(cfg):
     """layer_rules 推导出层带定义：{layer_no: {no, label, color, row_h}}"""
-    labels = {}
+    names = defaultdict(list)
     for rule in _sorted_rules(cfg.get("layer_rules")):
         no = rule.get("layer_no")
         if no is None:
             continue
-        labels.setdefault(no, rule.get("name_template") or "第 {} 层".format(no))
+        name = rule.get("name_template") or "第 {} 层".format(no)
+        if name not in names[no]:
+            names[no].append(name)
+    labels = {no: " / ".join(ns) for no, ns in names.items()}
     for rule in _sorted_rules(cfg.get("peer_rules")):
         no = rule.get("layer_no", 0)
         labels.setdefault(no, "外部域")
@@ -269,6 +276,9 @@ def _build_facts(merged, cfg):
             [r for r in routers if r.get("type") == "bgp"],
             [r for r in routers if r.get("type") == "ospf"],
         )
+        # 没跑 BGP/OSPF 的设备不进拓扑，避免无协议设备把域和节点带出来
+        if bgp is None and ospf is None:
+            continue
 
         role = _derive_role(sysname)
         asn = bgp.get("asn") if bgp else None
@@ -280,11 +290,12 @@ def _build_facts(merged, cfg):
         }
         domain = _resolve_domain(base, domain_rules)
         base["domain"] = domain
-        layer_no, layer_name, layer_missing = _resolve_layer(base, layer_rules)
+        layer_no, layer_name, layer_missing, layer_rule_key = _resolve_layer(base, layer_rules)
         if layer_no is None:
             layer_no = 99
-        # 默认：同域同层合并成一个节点
-        group_key = "{}:layer:{}".format(domain, layer_no)
+        # 同域同层、且命中同一条 layer_rules 的设备合并成一个节点；
+        # 同层不同规则（如 cbs 与 pcs 都在 layer_no=1）各自成节点
+        group_key = "{}:layer:{}:{}".format(domain, layer_no, layer_rule_key or layer_no)
 
         fact = {
             "ip": ip,
@@ -470,7 +481,7 @@ def _internal_node(group_key, fact, layer_label=None):
     if fact["asn"] is not None:
         node["asn"] = str(fact["asn"])
     node["layer_no"] = fact["layer_no"]
-    name = layer_label or fact.get("layer_name")
+    name = fact.get("layer_name") or layer_label
     if name:
         node["name"] = name
     if fact.get("layer_missing"):

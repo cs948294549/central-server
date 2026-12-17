@@ -37,8 +37,10 @@ domain_rules:
 # ============================================================
 # 层和层内节点都由规则推导，不单独配置层字典：
 #   - 先分域，再按 layer_no 从小到大排层
-#   - 同一层的设备默认全部合并成一个节点，不拆分；层内若有多个节点则在页面上平分横排展示
-# 字段：priority（匹配顺序，大者先） / match_field / pattern / layer_no / name_template / sub_template
+#   - 同一层的设备按命中的 layer_rules 分成节点：命中同一条规则的合并成一个节点，
+#     同层不同规则（如 cbs 与 pcs 都是 layer_no: 1）各自成块，层内多个节点在页面上横排展示
+#   - 节点的区分键默认取 name_template，需要稳定英文 key 时在规则里加 group_key
+# 字段：priority（匹配顺序，大者先） / match_field / pattern / layer_no / name_template / group_key（可选）
 # 域已经在 domain_rules 里分好了，这里不用再写 domain_key
 # 未命中时打 layer_missing，归到兜底层并告警
 layer_rules:

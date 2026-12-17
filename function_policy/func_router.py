@@ -418,6 +418,22 @@ def collect_and_update_router(ip):
 
     counts = {name: len(rows) for name, rows in tables.items()}
 
+    # 没有 BGP/OSPF 进程的设备不保留数据，清掉该设备的历史行
+    has_routing = any(
+        r.get("type") in ("bgp", "ospf")
+        for row in (tables.get("l3_router") or [])
+        for r in (row.get("routers") or [])
+    )
+    if not has_routing:
+        if L3RouterDB().delete_device(ip) == "failed":
+            return {"success": False, "message": "清理历史 L3 数据失败"}
+        logger.info("[%s] 未发现 BGP/OSPF，已清理历史数据", ip)
+        return {
+            "success": True,
+            "message": "未发现路由协议，已清理历史数据",
+            "data": {"device": device_meta, "counts": {name: 0 for name in tables}},
+        }
+
     if L3RouterDB().replace_device(ip, tables) == "failed":
         return {"success": False, "message": "写入数据库失败"}
 
