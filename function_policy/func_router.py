@@ -1,7 +1,7 @@
 """
 L3 路由信息采集：BGP / OSPF / route-policy
 
-产出与 docs/l3_topology_design.md 一致的三张表（暂存 JSON，字段定稿后入库）：
+产出与 docs/l3_topology_design.md 一致的三张表：
     l3_router   设备与路由进程，每台设备一行（device_ip / sysname / vendor / routers）。
                 routers 为 JSON 数组，每个 BGP/OSPF 进程一项，字段按协议特性放置：
                 bgp 用 asn，ospf 用 process_id + area，两者共有 router_id /
@@ -19,13 +19,11 @@ route-map 只记规则与引用的 prefix-list / ACL 名，不展开前缀（展
 parse_prefix_lists / parse_access_lists 负责）。未配置的 attrs 键不写入，
 缺键即未知，不写 null / 0 占位。
 
-数据先按「一设备一文件」暂存到 data/l3_router/<ip>.json，前端验证展示效果
-后再定最终数据库字段，通过 get_router_data() 读取。
+数据落库到 l3_router / l3_router_peer / l3_policy 三张表（建表见
+scripts/db_l3_router.sql），通过 get_router_data() 读取。
 """
 import ipaddress
-import json
 import logging
-import os
 import re
 import sys
 import time
@@ -37,6 +35,7 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 from tables.CollectDB import CollectDB
+from tables.L3RouterDB import L3RouterDB
 from function_collector.func_config import get_latest_config_by_ip
 from lib_config import get_parser
 
@@ -53,26 +52,11 @@ TABLES = [
     "l3_policy",
 ]
 
-DATA_DIR = _project_root / "data" / "l3_router"
-
 TASK_CONFIG = {
     "enabled": True,
     "max_workers": 10,
     "timeout": 120,
 }
-
-
-def _file_path(ip):
-    return DATA_DIR / ("{}.json".format(ip.replace(":", "_")))
-
-
-def _write_file(path, payload):
-    """临时文件 + os.replace，避免并发读时读到半个 JSON"""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, path)
 
 
 def _derive_domain(sysname):
@@ -352,7 +336,7 @@ def _build_rows(device_ctx, sysname, vendor, bgp, ospf, route_policy, config_tre
 
 def collect_and_update_router(ip):
     """
-    采集单台设备的 BGP / OSPF / route-policy，写入 data/l3_router/<ip>.json
+    采集单台设备的 BGP / OSPF / route-policy，写入 l3_router / l3_router_peer / l3_policy
 
     Returns:
         {"success": bool, "message": str, "data": {"device": {...}, "counts": {...}}}
@@ -364,10 +348,9 @@ def collect_and_update_router(ip):
         return {"success": False, "message": "查询设备信息失败: {}".format(err)}
 
     if not all_devices:
-        # 设备已不在台账里，清掉历史 JSON 避免前端读到过期数据
-        path = _file_path(ip)
-        if path.exists():
-            path.unlink()
+        # 设备已不在台账里，清掉历史数据避免前端读到过期数据
+        if L3RouterDB().delete_device(ip) == "failed":
+            logger.error("[%s] 清理历史 L3 数据失败", ip)
         return {"success": False, "message": "设备 {} 不在设备台账中".format(ip)}
 
     device_info = all_devices[0]
@@ -433,65 +416,40 @@ def collect_and_update_router(ip):
         "collect_time": int(time.time()),
     }
 
-    payload = {
-        "schema": SCHEMA,
-        "device": device_meta,
-        "counts": {name: len(rows) for name, rows in tables.items()},
-    }
-    payload.update(tables)
+    counts = {name: len(rows) for name, rows in tables.items()}
 
-    path = _file_path(ip)
-    try:
-        _write_file(path, payload)
-    except Exception as err:
-        logger.error("[%s] 写入 JSON 失败: %s", ip, err)
-        return {"success": False, "message": "写入 JSON 失败: {}".format(err)}
+    if L3RouterDB().replace_device(ip, tables) == "failed":
+        return {"success": False, "message": "写入数据库失败"}
 
-    logger.info("[%s] 采集完成: %s", ip, payload["counts"])
+    logger.info("[%s] 采集完成: %s", ip, counts)
     return {
         "success": True,
         "message": "采集完成",
-        "data": {"device": device_meta, "counts": payload["counts"]},
+        "data": {"device": device_meta, "counts": counts},
     }
 
 
 def get_router_data(ip=None):
     """
-    读取暂存数据，供 API / 前端调用
+    从数据库读取 L3 路由数据，供 API / 拓扑组装调用
 
     Args:
-        ip: 设备 IP；为空时汇总 data/l3_router 下所有设备文件
+        ip: 设备 IP；为空时读取全量
 
     Returns:
-        单设备: 该设备的 JSON 内容（schema / device / counts / 三张表），不存在返回 None
-        全量:   {"schema", "devices": [...], 三张表拼接后的行列表}
+        单设备: {"schema", "device", "counts", 三张表}，不存在返回 None
+        全量:   {"schema", "devices", 三张表}
     """
-    if ip:
-        path = _file_path(ip)
-        if not path.exists():
+    result = L3RouterDB().get_router_data(ip)
+    if result == "failed":
+        logger.error("读取 L3 路由数据失败(ip=%s)", ip)
+        if ip:
             return None
-        with open(path, encoding="utf-8") as f:
-            return json.load(f)
-
-    merged = {"schema": SCHEMA, "devices": []}
-    for table in TABLES:
-        merged[table] = []
-
-    if not DATA_DIR.exists():
-        return merged
-
-    for path in sorted(DATA_DIR.glob("*.json")):
-        try:
-            with open(path, encoding="utf-8") as f:
-                data = json.load(f)
-        except Exception as err:
-            logger.error("读取 %s 失败: %s", path, err)
-            continue
-        if data.get("device"):
-            merged["devices"].append(data["device"])
+        empty = {"schema": SCHEMA, "devices": []}
         for table in TABLES:
-            merged[table].extend(data.get(table) or [])
-    return merged
+            empty[table] = []
+        return empty
+    return result
 
 
 def get_device_list(filter_ips=None):
@@ -529,7 +487,7 @@ def collect_device_router(device):
 
 
 def run(filter_ips=None):
-    """并发采集 BGP / OSPF / route-policy，结果暂存到 data/l3_router/"""
+    """并发采集 BGP / OSPF / route-policy，结果写入数据库"""
     if not TASK_CONFIG["enabled"]:
         logger.warning("l3 router 采集任务已禁用")
         return {"total": 0, "success": 0, "failed": 0, "details": []}
@@ -566,8 +524,8 @@ def run(filter_ips=None):
     success = sum(1 for d in details if d["status"] == "success")
     failed = len(details) - success
     logger.info(
-        "L3 路由采集结束：总计 %d，成功 %d，失败 %d，耗时 %.1fs，输出目录 %s",
-        len(details), success, failed, time.time() - start, DATA_DIR,
+        "L3 路由采集结束：总计 %d，成功 %d，失败 %d，耗时 %.1fs",
+        len(details), success, failed, time.time() - start,
     )
     return {
         "total": len(details),

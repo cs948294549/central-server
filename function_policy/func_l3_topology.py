@@ -1,60 +1,214 @@
 """
-L3 逻辑拓扑组装：把 data/l3_router 下「一设备一文件」的解析结果聚合成前端可渲染的域视图。
+L3 逻辑拓扑组装：把数据库 l3_router / l3_router_peer / l3_policy 的解析结果聚合成前端可渲染的域视图。
 
 阶段划分（docs/l3_topology_design.md §1）：
-    解析  func_router.collect_and_update_router  本端事实，写 data/l3_router/<ip>.json
+    解析  func_router.collect_and_update_router  本端事实，写入 l3_router / l3_router_peer / l3_policy
     组装  本模块                                  跨设备配对，产出 nodes / sessions / layers
     查询  api.api_l3                              GET /api/l3/domains[/{key}]
 
 组装只读 get_router_data() 的合并结果，不写回任何文件；解析产物更新后全量重建即可。
 字段语义与前端 demo（chen_vue/src/view/pages/demo/test2.vue）保持一致：
-    nodes[].group_key / asn / name / sub / kind / layer_no / external /
+    nodes[].group_key / asn / name / sub / layer_no / external /
               children_domain / alias_missing / layer_missing / internal_link / members[]
     sessions[].id / a / b / proto / links / admin_down / attrs
 attrs 键不存在即未知，不写 null / 0 占位；值不一致的键不写并打 policy_diff。
 """
+import ipaddress
+import json
 import logging
 import re
 from collections import defaultdict
+from pathlib import Path
+
+import yaml
 
 from function_policy.func_router import get_router_data
+from tables.PrefixListDB import PrefixListDB
 
 logger = logging.getLogger(__name__)
 
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "topo_labels.yaml"
+
+# 层带配色 / 高度：配置里不配样式，按层序循环取
+LAYER_COLORS = ("#f4f6f8", "#eef3f7", "#f6f7f9", "#eef3f7", "#f6f7f9", "#f4f6f8", "#f7f8fa")
+LAYER_ROW_H = 84
+
+_cfg_cache = {"path": None, "mtime": None, "data": None}
+
 
 # ============================================================
-# 富化规则（conf/topo_labels.yaml 就绪前的内置版本）
+# 规则配置（config/topo_labels.yaml）
 # ============================================================
 
-# 设计文档 §2.3：rsw / asw 并入接入域，避免汇聚下每台交换机单独成节点
+def _load_labels():
+    """读取 config/topo_labels.yaml；按文件 mtime 缓存，改完规则无需重启刷新"""
+    try:
+        st = CONFIG_PATH.stat()
+    except OSError as err:
+        logger.error("读取规则文件 %s 失败: %s", CONFIG_PATH, err)
+        return {}
+    if (_cfg_cache["path"] == str(CONFIG_PATH)
+            and _cfg_cache["mtime"] == st.st_mtime
+            and _cfg_cache["data"] is not None):
+        return _cfg_cache["data"]
+    try:
+        with open(CONFIG_PATH, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    except Exception as err:
+        logger.error("解析规则文件 %s 失败: %s", CONFIG_PATH, err)
+        return {}
+    _cfg_cache.update(path=str(CONFIG_PATH), mtime=st.st_mtime, data=data)
+    return data
+
+
+def _rule_enabled(rule):
+    return rule.get("enabled", True) is not False
+
+
+def _sorted_rules(rules):
+    return sorted((r for r in (rules or []) if _rule_enabled(r)),
+                  key=lambda r: -(r.get("priority") or 0))
+
+
+def _match_pattern(pattern, value):
+    if pattern is None:
+        return None
+    if value is None:
+        return None
+    try:
+        return re.search(pattern, str(value))
+    except re.error as err:
+        logger.error("规则正则非法 %r: %s", pattern, err)
+        return None
+
+
+def _expand_template(template, **values):
+    if template is None:
+        return None
+    out = str(template)
+    for key, val in values.items():
+        out = out.replace("{" + key + "}", "" if val is None else str(val))
+    return out
+
+
+def _resolve_domain(fact, domain_rules):
+    """domain_rules 匹配；未命中沿用解析阶段的 domain"""
+    fields = {
+        "sysname": fact.get("sysname"),
+        "ip": fact.get("ip"),
+        "role": fact.get("role"),
+        "alias": fact.get("alias"),
+    }
+    for rule in _sorted_rules(domain_rules):
+        m = _match_pattern(rule.get("pattern"), fields.get(rule.get("match_field") or "sysname"))
+        if not m:
+            continue
+        key = rule.get("domain_key")
+        if not key or key == "$inherit":
+            return fact["_default_domain"]
+        if "$" in key:
+            key = re.sub(r'\$(\d+)', lambda g: m.group(int(g.group(1))) or "", key)
+        return str(key).lower()
+    return fact["_default_domain"]
+
+
+def _resolve_layer(fact, layer_rules):
+    """layer_rules 匹配 -> (layer_no, name, layer_missing)"""
+    for rule in _sorted_rules(layer_rules):
+        m = _match_pattern(rule.get("pattern"), fact.get("sysname"))
+        if not m:
+            continue
+        layer_no = rule.get("layer_no")
+        fallback = rule.get("pattern") == ".*"
+        name = rule.get("name_template")
+        return layer_no, name, fallback
+    return None, None, True
+
+
+def _resolve_peer(domain, asn, addr, peer_rules):
+    """peer_rules 匹配 -> 外部节点描述；无匹配规则时按 ASN/IP 兜底"""
+    for rule in _sorted_rules(peer_rules):
+        if rule.get("match_asn") is not None:
+            if asn is None:
+                continue
+            if not _match_pattern(rule.get("match_asn"), asn):
+                continue
+        if rule.get("match_ip") is not None:
+            if not addr:
+                continue
+            if not _match_pattern(rule.get("match_ip"), addr):
+                continue
+        return _peer_from_rule(rule, domain, asn, addr)
+
+    # 没有配置能命中：沿用原行为
+    key = str(asn) if asn is not None else addr
+    return {
+        "key": "{}:peer:{}".format(domain, key),
+        "domain": domain,
+        "layer_no": 0,
+        "sort": None,
+        "name": None,
+        "sub": "AS{}".format(asn) if asn is not None else addr,
+        "asn": asn,
+    }
+
+
+def _peer_from_rule(rule, domain, asn, addr):
+    dedupe = rule.get("dedupe_key") or "asn"
+    if dedupe == "asn" and asn is not None:
+        key = str(asn)
+    elif dedupe == "ip_prefix" and addr:
+        prefix_len = rule.get("ip_prefix_len") or 24
+        try:
+            key = str(ipaddress.ip_network("{}/{}".format(addr, prefix_len), strict=False))
+        except ValueError:
+            key = addr
+    else:
+        key = str(asn) if asn is not None and dedupe == "asn" else (addr or str(asn))
+
+    domain_key = rule.get("domain_key")
+    target_domain = domain if not domain_key or domain_key == "inherit" else str(domain_key)
+
+    node_key = _expand_template(
+        rule.get("node_key_template") or "{domain}:peer:{key}",
+        domain=target_domain, key=key,
+    )
+    name = _expand_template(rule.get("name_template"), domain=target_domain, key=key)
+    sub = _expand_template(rule.get("sub_template"), domain=target_domain, key=key)
+    return {
+        "key": node_key,
+        "domain": target_domain,
+        "layer_no": rule.get("layer_no", 0),
+        "sort": rule.get("sort"),
+        "name": name,
+        "sub": sub,
+        "asn": asn,
+    }
+
+
+def _layer_defs(cfg):
+    """layer_rules 推导出层带定义：{layer_no: {no, label, color, row_h}}"""
+    labels = {}
+    for rule in _sorted_rules(cfg.get("layer_rules")):
+        no = rule.get("layer_no")
+        if no is None:
+            continue
+        labels.setdefault(no, rule.get("name_template") or "第 {} 层".format(no))
+    for rule in _sorted_rules(cfg.get("peer_rules")):
+        no = rule.get("layer_no", 0)
+        labels.setdefault(no, "外部域")
+    defs = {}
+    for idx, no in enumerate(sorted(labels)):
+        defs[no] = {
+            "no": no,
+            "label": labels[no],
+            "color": LAYER_COLORS[idx % len(LAYER_COLORS)],
+            "row_h": LAYER_ROW_H,
+        }
+    return defs
+
+# role 归一化：供 domain_rules / layer_rules 的 match_field: role 使用
 ROLE_MAP = {"rsw": "access", "asw": "access"}
-
-ROLE_LABELS = {
-    "cbs": {"name": "核心交换机", "kind": "border", "layer_no": 1},
-    "pcs": {"name": "生产核心", "kind": "border", "layer_no": 1},
-    "edr": {"name": "出口路由器", "kind": "border", "layer_no": 1},
-    "bbr": {"name": "骨干路由器", "kind": "border", "layer_no": 1},
-    "bbs": {"name": "骨干交换机", "kind": "backbone", "layer_no": 2},
-    "bds": {"name": "数据交换机", "kind": "backbone", "layer_no": 3},
-    "csw": {"name": "汇聚交换机", "kind": "backbone", "layer_no": 4},
-    "dsw": {"name": "汇聚交换机", "kind": "backbone", "layer_no": 4},
-    "access": {"name": "接入域", "kind": "access", "layer_no": 5},
-    "oob": {"name": "带外管理", "kind": "access", "layer_no": 5},
-    "fw": {"name": "防火墙", "kind": "security", "layer_no": 2},
-    "vpn": {"name": "VPN 网关", "kind": "security", "layer_no": 2},
-    "lvs": {"name": "负载均衡", "kind": "lb", "layer_no": 2},
-    "ilvs": {"name": "负载均衡", "kind": "lb", "layer_no": 2},
-}
-
-# 前端画布分层；节点 layer_no 落在其中一层，layer_missing 的节点并入末层
-DEFAULT_LAYERS = [
-    {"no": 0, "label": "外部域（配置不可见）", "color": "#f4f6f8", "row_h": 80},
-    {"no": 1, "label": "出口", "color": "#eef3f7", "row_h": 84},
-    {"no": 2, "label": "安全 / 负载均衡", "color": "#f6f7f9", "row_h": 88},
-    {"no": 3, "label": "数据骨干", "color": "#f7f8fa", "row_h": 88},
-    {"no": 4, "label": "汇聚", "color": "#f8f9fb", "row_h": 88},
-    {"no": 5, "label": "接入", "color": "#fafbfc", "row_h": 88},
-]
 
 # 单侧可聚合的标量属性：多行值完全一致才写入
 SCALAR_KEYS = (
@@ -97,10 +251,12 @@ def _pick(bgp_procs, ospf_procs):
     return bgp, ospf
 
 
-def _build_facts(merged):
-    """l3_router → {device_ip: fact}，并固化 group_key（domain:asn 优先，其次 domain:role）"""
+def _build_facts(merged, cfg):
+    """l3_router → {device_ip: fact}；按 domain_rules / layer_rules 定域、定层、定 group_key"""
     meta = {d.get("ip"): d for d in (merged.get("devices") or [])}
     facts = {}
+    domain_rules = cfg.get("domain_rules")
+    layer_rules = cfg.get("layer_rules")
 
     for row in merged.get("l3_router") or []:
         ip = row.get("device_ip")
@@ -114,17 +270,21 @@ def _build_facts(merged):
             [r for r in routers if r.get("type") == "ospf"],
         )
 
-        domain = _derive_domain(sysname)
         role = _derive_role(sysname)
         asn = bgp.get("asn") if bgp else None
-
-        if asn is not None:
-            group_key = "{}:{}".format(domain, asn)
-        elif role:
-            group_key = "{}:{}".format(domain, role)
-        else:
-            # 兜底单机成节点，不与其他未知设备合并
-            group_key = "{}:dev:{}".format(domain, sysname or ip)
+        base = {
+            "ip": ip,
+            "sysname": sysname,
+            "role": role,
+            "_default_domain": _derive_domain(sysname),
+        }
+        domain = _resolve_domain(base, domain_rules)
+        base["domain"] = domain
+        layer_no, layer_name, layer_missing = _resolve_layer(base, layer_rules)
+        if layer_no is None:
+            layer_no = 99
+        # 默认：同域同层合并成一个节点
+        group_key = "{}:layer:{}".format(domain, layer_no)
 
         fact = {
             "ip": ip,
@@ -133,6 +293,9 @@ def _build_facts(merged):
             "domain": domain,
             "role": role,
             "asn": asn,
+            "layer_no": layer_no,
+            "layer_name": layer_name,
+            "layer_missing": layer_missing,
             "group_key": group_key,
             "router_id": (bgp or {}).get("router_id") or (ospf or {}).get("router_id"),
             "has_bgp": bgp is not None,
@@ -161,6 +324,45 @@ def _order_pair(a, b):
     return (a, b) if a <= b else (b, a)
 
 
+def _link_detail(proto, unit, rows):
+    """单条物理链路明细：BGP 取一端配置并补镜像端设备名；OSPF 一条网段列出网段上各设备"""
+    rows = [r for r in rows if r]
+    d = {}
+    if proto == "ospf":
+        d["net_addr"] = unit[0]
+        if unit[1] is not None:
+            d["area"] = unit[1]
+        ends = []
+        for r in rows:
+            end = {}
+            for k in ("group_key", "sysname", "ip", "local_if", "local_ip"):
+                if r.get(k):
+                    end[k] = r[k]
+            if end:
+                ends.append(end)
+        d["ends"] = ends
+    else:
+        # 双侧都采到同一 physical link 时只有一条 unit，本端优先取带 local_if 的行
+        prim = next((r for r in rows if r.get("local_if")), rows[0] if rows else {})
+        for k in ("sysname", "ip", "local_if", "local_ip", "peer_addr"):
+            if prim.get(k):
+                d[k] = prim[k]
+        mirror = None
+        if prim.get("peer_addr"):
+            mirror = next(
+                (r for r in rows if r is not prim and r.get("local_ip") == prim["peer_addr"]),
+                None,
+            )
+        if mirror:
+            if mirror.get("sysname"):
+                d["peer_sysname"] = mirror["sysname"]
+            if mirror.get("local_if"):
+                d["peer_if"] = mirror["local_if"]
+    if any(r.get("admin_down") for r in rows):
+        d["admin_down"] = True
+    return d
+
+
 class _EdgeAgg:
     """按 (domain, a, b, proto) 聚合边；links 用 unit 去重，双侧采到的镜像会话只算一条"""
 
@@ -174,12 +376,15 @@ class _EdgeAgg:
         if item is None:
             item = {
                 "domain": domain, "a": a, "b": b, "proto": proto,
-                "units": set(), "rows": [], "down": 0,
+                "units": {}, "rows": [], "down": 0,
                 "both_sides": False, "no_local_if": False,
             }
             self.items[key] = item
         if unit is not None:
-            item["units"].add(unit)
+            # unit 相同的行归同一条物理链路（BGP 双侧镜像行、OSPF 同一网段的各设备行）
+            item["units"].setdefault(unit, [])
+            if row is not None:
+                item["units"][unit].append(row)
         if row is not None:
             item["rows"].append(row)
             if row.get("admin_down"):
@@ -238,12 +443,18 @@ class _EdgeAgg:
             if item["no_local_if"]:
                 attrs["no_local_if"] = True
 
+            details = [
+                _link_detail(proto, unit, unit_rows)
+                for unit, unit_rows in item["units"].items()
+            ]
             session = {
                 "id": "{}:{}:{}:{}".format(domain, a, b, proto),
                 "a": a, "b": b, "proto": proto,
-                "links": len(item["units"]) or 1,
+                "links": len(details) or 1,
                 "admin_down": bool(rows) and item["down"] == len(rows),
             }
+            if details:
+                session["links_detail"] = details
             if attrs:
                 session["attrs"] = attrs
             sessions.append(session)
@@ -254,37 +465,42 @@ class _EdgeAgg:
 # 节点
 # ============================================================
 
-def _internal_node(group_key, fact, label):
+def _internal_node(group_key, fact, layer_label=None):
     node = {"group_key": group_key, "external": False, "members": []}
     if fact["asn"] is not None:
         node["asn"] = str(fact["asn"])
-    if label:
-        node["name"] = label["name"]
-        node["kind"] = label["kind"]
-        node["layer_no"] = label["layer_no"]
-    else:
+    node["layer_no"] = fact["layer_no"]
+    name = layer_label or fact.get("layer_name")
+    if name:
+        node["name"] = name
+    if fact.get("layer_missing"):
         node["layer_missing"] = True
         node["alias_missing"] = True
-    # 同组可能有不同角色前缀（rsw/asw 归并），第一个出现角色的展示名保留
-    node["_role"] = fact["role"]
     return node
 
 
-def _peer_node(domain, asn, addr, children_domain):
-    """外部 / 跨域对端节点：没有配置可看，固定 external + layer 0"""
-    suffix = str(asn) if asn is not None else addr
-    key = "{}:peer:{}".format(domain, suffix)
+def _peer_node(domain, asn, addr, children_domain, peer_rules):
+    """外部 / 跨域对端节点：按 peer_rules 去重、命名、归域、归层"""
+    spec = _resolve_peer(domain, asn, addr, peer_rules)
     node = {
-        "group_key": key, "external": True, "kind": "external",
-        "layer_no": 0, "alias_missing": True, "members": [],
+        "group_key": spec["key"],
+        "external": True,
+        "layer_no": spec.get("layer_no", 0),
+        "members": [],
+        "_domain": spec.get("domain") or domain,
     }
+    if spec.get("sort") is not None:
+        node["sort"] = spec["sort"]
+    if spec.get("name"):
+        node["name"] = spec["name"]
+    if spec.get("sub"):
+        node["sub"] = spec["sub"]
     if asn is not None:
         node["asn"] = str(asn)
-        node["sub"] = "AS{}".format(asn)
-    elif addr:
-        node["sub"] = addr
     if children_domain:
         node["children_domain"] = children_domain
+    if not node.get("name"):
+        node["alias_missing"] = True
     return node
 
 
@@ -309,18 +525,19 @@ def _index(facts):
     return by_ip, asn_group
 
 
-def _build_graph(facts, merged):
+def _build_graph(facts, merged, cfg):
     by_ip, asn_group = _index(facts)
     edges = _EdgeAgg()
     intra = {}          # group_key → 'ibgp' / 'ospf'
     peer_nodes = {}     # group_key → node（外部 / 跨域）
+    peer_rules = cfg.get("peer_rules")
 
     def mark_intra(group_key, kind):
         if intra.get(group_key) != "ibgp":
             intra[group_key] = kind
 
     def register_peer(domain, asn, addr, children_domain):
-        node = _peer_node(domain, asn, addr, children_domain)
+        node = _peer_node(domain, asn, addr, children_domain, peer_rules)
         existing = peer_nodes.get(node["group_key"])
         if existing:
             if children_domain and not existing.get("children_domain"):
@@ -363,7 +580,10 @@ def _build_graph(facts, merged):
                 mark_intra(local_group, "ibgp")
                 continue
             same_domain = asn_group.get((domain, remote_asn))
-            if same_domain and same_domain != local_group:
+            if same_domain:
+                if same_domain == local_group:
+                    mark_intra(local_group, "ibgp")
+                    continue
                 b_key = same_domain
             else:
                 b_key = register_peer(domain, remote_asn, peer_addr, None)
@@ -424,7 +644,7 @@ def _build_graph(facts, merged):
                         row=rows1[0], unit=(net_addr, area), both_sides=True,
                     )
                     for r in rows1[1:] + rows2:
-                        edges.add(f1["domain"], g1, g2, "ospf", row=r)
+                        edges.add(f1["domain"], g1, g2, "ospf", row=r, unit=(net_addr, area))
                 else:
                     # 跨域 OSPF：两端各在自己的域里看到一个外部对端
                     b1 = register_peer(f1["domain"], None, f2["ip"], f2["domain"])
@@ -433,7 +653,7 @@ def _build_graph(facts, merged):
                         row=rows1[0], unit=(net_addr, area), both_sides=True,
                     )
                     for r in rows1[1:]:
-                        edges.add(f1["domain"], g1, b1, "ospf", row=r)
+                        edges.add(f1["domain"], g1, b1, "ospf", row=r, unit=(net_addr, area))
 
                     b2 = register_peer(f2["domain"], None, f1["ip"], f1["domain"])
                     edges.add(
@@ -441,19 +661,183 @@ def _build_graph(facts, merged):
                         row=rows2[0], unit=(net_addr, area), both_sides=True,
                     )
                     for r in rows2[1:]:
-                        edges.add(f2["domain"], g2, b2, "ospf", row=r)
+                        edges.add(f2["domain"], g2, b2, "ospf", row=r, unit=(net_addr, area))
 
     return edges, intra, peer_nodes
 
 
+def _load_prefix_lists(ips):
+    """按设备读 prefix_list_records：{(device_ip, pl_name): entries}
+
+    getRecordsList 在 finally 里关闭 cursor/conn，所以每台设备都要新建实例。
+    返回按 collected_at DESC 排序，同一设备同名列表只取最新一条。
+    """
+    pl_map = {}
+    for ip in sorted(set(ips)):
+        try:
+            rows = PrefixListDB().getRecordsList({"device_ip": ip})
+        except Exception as err:
+            logger.error("查询 prefix_list_records 异常 %s: %s", ip, err)
+            continue
+        if rows == "failed":
+            logger.error("查询 prefix_list_records 失败 %s", ip)
+            continue
+        for rec in rows or []:
+            key = (rec.get("device_ip") or ip, rec.get("pl_name"))
+            if key not in pl_map:
+                pl_map[key] = rec.get("entries") or []
+    return pl_map
+
+
+def _prefix_list_match(entries):
+    """prefix_list_records.entries -> plMatch 可用的条目字符串列表
+
+    返回 (match, complete)；列表里有 deny 条目时语义无法用纯 match 列表表达，complete=False。
+    entries 元素形如 {seq, action, prefix, ge?, le?}。
+    """
+    match = []
+    complete = True
+    for entry in entries or []:
+        action = (entry.get("action") or "permit").lower()
+        prefix = entry.get("prefix")
+        if not prefix:
+            continue
+        if action == "deny":
+            complete = False
+            continue
+        s = prefix
+        if entry.get("ge") is not None:
+            s += " ge {}".format(entry["ge"])
+        if entry.get("le") is not None:
+            s += " le {}".format(entry["le"])
+        match.append(s)
+    return match, complete
+
+
+def _expand_policy_seq(row, ip, pl_map):
+    """单条 l3_policy 记录 -> 前端 evalPolicy 用的一行 {seq, action, match, ...}"""
+    attrs = row.get("attrs") or {}
+    seq = {
+        "seq": row.get("seq"),
+        "action": row.get("action") or "permit",
+    }
+    unresolved = bool(row.get("unresolved"))
+    match = []
+
+    names = attrs.get("match_prefix_list") or []
+    if names:
+        seq["prefix_lists"] = list(names)
+        for name in names:
+            entries = pl_map.get((ip, name))
+            if entries is None:
+                # 该设备 prefix_list_records 里没有这条列表，无法展开
+                unresolved = True
+                continue
+            expanded, complete = _prefix_list_match(entries)
+            match.extend(expanded)
+            if not complete:
+                unresolved = True
+
+    if attrs.get("match_acl"):
+        # ACL 不在 prefix_list_records 里，暂不展开
+        seq["match_acl"] = attrs["match_acl"]
+        unresolved = True
+
+    if not names and not attrs.get("match_acl"):
+        # 没写 match = 匹配所有路由
+        match = ["0.0.0.0/0 le 32"]
+    seq["match"] = match
+
+    prepend = attrs.get("set_prepend")
+    if prepend:
+        if len(set(prepend)) == 1:
+            seq["prepend"] = len(prepend)
+            seq["prependAs"] = str(prepend[0])
+        else:
+            # 混 ASN 的 prepend 前端表达不了，按未解析处理
+            seq["prepend"] = len(prepend)
+            unresolved = True
+    if attrs.get("set_local_pref") is not None:
+        seq["localPref"] = attrs["set_local_pref"]
+    if attrs.get("set_med") is not None:
+        seq["med"] = attrs["set_med"]
+    if attrs.get("set_weight") is not None:
+        seq["weight"] = attrs["set_weight"]
+    if attrs.get("unsupported"):
+        seq["unsupported"] = attrs["unsupported"]
+    return seq, unresolved
+
+
+def _build_policies(merged, facts):
+    """按域聚合 l3_policy + prefix_list_records，展开成 {name: {seqs, unresolved?}}
+
+    同名策略在不同设备上可能有差异（如 qcloud ccn 各节点 set_prepend 不同），
+    这里取设备数最多的变体，差异只记日志。
+    """
+    rows_by_policy = defaultdict(lambda: defaultdict(list))  # (domain, name) -> ip -> l3_policy 行
+    for row in merged.get("l3_policy") or []:
+        ip = row.get("ip")
+        fact = facts.get(ip)
+        if not fact:
+            continue
+        rows_by_policy[(fact["domain"], row.get("policy_name"))][ip].append(row)
+
+    if not rows_by_policy:
+        return {}
+
+    # 只查真正引用到 prefix-list 的设备，避免无谓的 DB 查询
+    policy_ips = {
+        row.get("ip")
+        for by_ip in rows_by_policy.values()
+        for rows in by_ip.values()
+        for row in rows
+        if (row.get("attrs") or {}).get("match_prefix_list")
+    }
+    pl_map = _load_prefix_lists(policy_ips)
+
+    result = defaultdict(dict)
+    for (domain, name), by_ip in rows_by_policy.items():
+        variants = defaultdict(list)  # signature -> [(ip, seqs, unresolved)]
+        for ip, rows in by_ip.items():
+            seqs = []
+            unresolved = False
+            for row in sorted(rows, key=lambda r: (r.get("seq") is None, r.get("seq") or 0)):
+                seq, bad = _expand_policy_seq(row, ip, pl_map)
+                if bad:
+                    unresolved = True
+                seqs.append(seq)
+            sig = json.dumps(seqs, sort_keys=True, ensure_ascii=False)
+            variants[sig].append((ip, seqs, unresolved))
+
+        best = max(variants.values(), key=lambda v: (len(v), sorted(x[0] for x in v)))
+        if len(variants) > 1:
+            logger.warning(
+                "策略 %s 在域 %s 有 %d 个不同版本，取设备数最多的 %d 台版本",
+                name, domain, len(variants), len(best),
+            )
+        _, seqs, unresolved = best[0]
+        policy = {"seqs": seqs}
+        if unresolved:
+            policy["unresolved"] = True
+        result[domain][name] = policy
+    return result
+
+
+def _load_router_data():
+    """数据入口：从数据库三张表读取（func_router.get_router_data），规则加工不变"""
+    return get_router_data()
+
+
 def build_domains():
     """全量组装，返回 {domain: 域视图}；供单域查询与列表共用"""
-    merged = get_router_data()
-    facts = _build_facts(merged)
+    cfg = _load_labels()
+    merged = _load_router_data()
+    facts = _build_facts(merged, cfg)
     if not facts:
         return {}
 
-    edges, intra, peer_nodes = _build_graph(facts, merged)
+    edges, intra, peer_nodes = _build_graph(facts, merged, cfg)
+    layer_all = _layer_defs(cfg)
 
     # 节点：按 group_key 聚合成员
     domains = {}
@@ -462,7 +846,7 @@ def build_domains():
         if key not in domains:
             domains[key] = {
                 "domain": {"key": key},
-                "layers": [dict(x) for x in DEFAULT_LAYERS],
+                "layers": [],
                 "nodes": [], "sessions": [],
             }
         return domains[key]
@@ -474,15 +858,15 @@ def build_domains():
         key = fact["group_key"]
         node = node_by_key.get(key)
         if node is None:
-            node = _internal_node(key, fact, ROLE_LABELS.get(fact["role"] or ""))
+            node = _internal_node(key, fact, (layer_all.get(fact["layer_no"]) or {}).get("label"))
             view["nodes"].append(node)
             node_by_key[key] = node
         _add_member(node, fact)
         members[key].append(fact["sysname"])
 
     # 外部 / 跨域节点挂到所属域
-    for key, node in peer_nodes.items():
-        domain = node["group_key"].split(":", 1)[0]
+    for node in peer_nodes.values():
+        domain = node.pop("_domain", None) or node["group_key"].split(":", 1)[0]
         view = ensure_domain(domain)
         view["nodes"].append(node)
 
@@ -495,9 +879,21 @@ def build_domains():
     # 节点内部互联形态：ibgp / ospf / none，三种都可能出现
     for key, node in node_by_key.items():
         node["internal_link"] = intra.get(key, "none")
-        node.pop("_role", None)
+
+    # 层带：只保留本域节点实际用到的层，按 layer_no 排序
+    for key, view in domains.items():
+        used = sorted({n["layer_no"] for n in view["nodes"] if n.get("layer_no") is not None})
+        for no in used:
+            d = layer_all.get(no)
+            if d is None:
+                d = {"no": no, "label": "第 {} 层".format(no),
+                     "color": LAYER_COLORS[no % len(LAYER_COLORS)], "row_h": LAYER_ROW_H}
+            view["layers"].append(dict(d))
 
     _fill_domain_meta(domains, facts)
+    policies = _build_policies(merged, facts)
+    for key, view in domains.items():
+        view["policies"] = policies.get(key, {})
     return domains
 
 

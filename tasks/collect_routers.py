@@ -2,8 +2,8 @@
 L3 路由信息采集定时任务（BGP / OSPF / route-policy）
 
 功能：从设备列表(devices)获取设备信息，读取最新配置后解析路由相关配置，
-按暂定行表结构落盘到 data/l3_router/<ip>.json，供前端验证展示效果。
-数据字段为暂定版本（schema = l3_router_v1），前端定稿后再入库。
+按行表结构写入数据库 l3_router / l3_router_peer / l3_policy
+（建表脚本 scripts/db_l3_router.sql）。
 
 使用方式：
 1. 作为定时任务：在 config/task_config.yaml 中配置任务和参数
