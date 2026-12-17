@@ -1,0 +1,26 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "172.26.1.35",
+    "sysname": "rsw4_poe_corp_ts_m21_1.35.rsw4",
+    "vendor": "cisco_ios",
+    "sys_type": "cisco ios",
+    "config_time": "1793023283",
+    "collect_time": 1797406007
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 0,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "172.26.1.35",
+      "sysname": "rsw4_poe_corp_ts_m21_1.35.rsw4",
+      "vendor": "cisco_ios",
+      "routers": []
+    }
+  ],
+  "l3_router_peer": [],
+  "l3_policy": []
+}

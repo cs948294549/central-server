@@ -1,0 +1,26 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.39.240.115",
+    "sysname": "oob_mdu63_prod_dc07_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1788530438",
+    "collect_time": 1797405997
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 0,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.39.240.115",
+      "sysname": "oob_mdu63_prod_dc07_m01",
+      "vendor": "cisco_nx",
+      "routers": []
+    }
+  ],
+  "l3_router_peer": [],
+  "l3_policy": []
+}

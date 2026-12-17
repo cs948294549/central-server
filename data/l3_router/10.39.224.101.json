@@ -1,0 +1,195 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.39.224.101",
+    "sysname": "csw1_dc03_m02",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793946274",
+    "collect_time": 1797405987
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 6,
+    "l3_policy": 4
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200070011,
+          "router_id": "172.20.193.1",
+          "networks": [
+            "172.20.193.1/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/51:172.20.200.141",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.200.142",
+      "local_if": "Ethernet1/51",
+      "peer_addr": "172.20.200.141",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 65107,
+        "bfd": true,
+        "policy_in": "rp_dc03_m02_to_dc07_in",
+        "policy_out": "rp_dc03_m02_to_dc07_out"
+      },
+      "src_log_id": 2024
+    },
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/52:172.20.200.145",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.200.146",
+      "local_if": "Ethernet1/52",
+      "peer_addr": "172.20.200.145",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 65107,
+        "bfd": true,
+        "policy_in": "rp_dc03_m02_to_dc07_in",
+        "policy_out": "rp_dc03_m02_to_dc07_out"
+      },
+      "src_log_id": 2024
+    },
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/47:172.20.200.161",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.200.162",
+      "local_if": "Ethernet1/47",
+      "peer_addr": "172.20.200.161",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 4200070112,
+        "bfd": true
+      },
+      "src_log_id": 2024
+    },
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/48:172.20.200.165",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.200.166",
+      "local_if": "Ethernet1/48",
+      "peer_addr": "172.20.200.165",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 4200070112,
+        "bfd": true
+      },
+      "src_log_id": 2024
+    },
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/49:172.20.211.162",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.211.161",
+      "local_if": "Ethernet1/49",
+      "peer_addr": "172.20.211.162",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 4200071101,
+        "bfd": true
+      },
+      "src_log_id": 2024
+    },
+    {
+      "session_id": "dc03:10.39.224.101:Ethernet1/50:172.20.211.166",
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "local_ip": "172.20.211.165",
+      "local_if": "Ethernet1/50",
+      "peer_addr": "172.20.211.166",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200070011,
+        "remote_asn": 4200071101,
+        "bfd": true
+      },
+      "src_log_id": 2024
+    }
+  ],
+  "l3_policy": [
+    {
+      "policy_name": "rp_dc03_m02_to_dc07_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ],
+        "set_prepend": [
+          65107,
+          65107,
+          65107
+        ]
+      },
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "src_log_id": 2024
+    },
+    {
+      "policy_name": "rp_dc03_m02_to_dc07_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "src_log_id": 2024
+    },
+    {
+      "policy_name": "rp_dc03_m02_to_dc07_out",
+      "seq": 10,
+      "action": "deny",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "src_log_id": 2024
+    },
+    {
+      "policy_name": "rp_dc03_m02_to_dc07_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {},
+      "ip": "10.39.224.101",
+      "sysname": "csw1_dc03_m02",
+      "src_log_id": 2024
+    }
+  ]
+}

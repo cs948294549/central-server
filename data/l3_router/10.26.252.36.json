@@ -1,0 +1,70 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.26.252.36",
+    "sysname": "rsw1_mdu8_prod_dc19_m03",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1796306479",
+    "collect_time": 1797405986
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 2,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.26.252.36",
+      "sysname": "rsw1_mdu8_prod_dc19_m03",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200191008,
+          "router_id": "172.21.64.36",
+          "networks": [
+            "10.26.112.0/21",
+            "172.21.64.36/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc19:10.26.252.36:port-channel1001:172.21.80.113",
+      "ip": "10.26.252.36",
+      "sysname": "rsw1_mdu8_prod_dc19_m03",
+      "local_ip": "172.21.80.114",
+      "local_if": "port-channel1001",
+      "peer_addr": "172.21.80.113",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191008,
+        "remote_asn": 4200190011,
+        "bfd": true
+      },
+      "src_log_id": 2832
+    },
+    {
+      "session_id": "dc19:10.26.252.36:port-channel1002:172.21.80.121",
+      "ip": "10.26.252.36",
+      "sysname": "rsw1_mdu8_prod_dc19_m03",
+      "local_ip": "172.21.80.122",
+      "local_if": "port-channel1002",
+      "peer_addr": "172.21.80.121",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191008,
+        "remote_asn": 4200190011,
+        "bfd": true
+      },
+      "src_log_id": 2832
+    }
+  ],
+  "l3_policy": []
+}

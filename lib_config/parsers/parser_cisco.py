@@ -44,6 +44,9 @@ class CiscoParser(BaseParser):
             'access_lists',    # 访问控制列表
             'address_groups',  # 地址组（地址簿）
             'port_groups',     # 端口组（端口簿）
+            'bgp',             # BGP 进程与邻居（本端事实）
+            'ospf',            # OSPF 进程与启用接口（本端事实）
+            'route_policy',    # 被 neighbor / redistribute 引用的 route-map
         }
 
     # ==================== 地址 / 端口文本归一化 ====================
@@ -572,6 +575,529 @@ class CiscoParser(BaseParser):
 
         return groups
 
+    # ==================== L3 路由配置（BGP / OSPF / route-map） ====================
+
+    @staticmethod
+    def _normalize_cidr(text: str) -> Optional[str]:
+        """CIDR 归一化为网络号/长度, 非法或非 IPv4 返回 None"""
+        try:
+            net = ipaddress.ip_network(text, strict=False)
+        except ValueError:
+            return None
+        if net.version != 4:
+            return None
+        return f'{net.network_address}/{net.prefixlen}'
+
+    @staticmethod
+    def _parse_redistribute(proto: str, rest: str) -> Dict[str, Any]:
+        """解析 redistribute 的附加参数（route-map / metric-type / metric / subnets）"""
+        item = {'proto': proto.lower()}
+        m = re.search(r'route-map\s+(?P<name>\S+)', rest, re.IGNORECASE)
+        if m:
+            item['route_map'] = m.group('name')
+        m = re.search(r'metric-type\s+(?P<type>\d+)', rest, re.IGNORECASE)
+        if m:
+            item['metric_type'] = int(m.group('type'))
+        # metric-type 后面紧跟数字, 这里的 \s+ 保证不会误吃 metric-type
+        m = re.search(r'\bmetric\s+(?P<metric>\d+)', rest, re.IGNORECASE)
+        if m:
+            item['metric'] = int(m.group('metric'))
+        if re.search(r'\bsubnets\b', rest, re.IGNORECASE):
+            item['subnets'] = True
+        return item
+
+    def parse_bgp(self) -> List[Dict[str, Any]]:
+        """
+        解析 BGP 本端事实（不做对端组装）
+
+        只产出配置里写下的东西: 本端 ASN / router-id、address-family 下宣告的
+        网段与 redistribute、每个 neighbor 的 remote-as / update-source /
+        策略 / timers / shutdown。local_ip、对端节点、会话去重都在组装阶段完成。
+
+        NX-OS 与 IOS 两种写法都支持:
+        NX-OS（neighbor 块 + 子命令）
+            router bgp 4200090000
+              neighbor 172.28.2.25
+                remote-as 65107
+                address-family ipv4 unicast
+                  route-map rp_dc09_to_dc07_in in
+        IOS（neighbor 一行一条）
+            router bgp 4200090107
+              neighbor 172.21.8.57 remote-as 4200090104
+              neighbor 172.21.8.57 route-map xxx in
+
+        返回值每个 router bgp 进程一项；未配置的键不写入（缺键即未知）。
+
+        Returns:
+            List[Dict[str, Any]]: 解析结果
+        """
+        header_pattern = re.compile(
+            r'^router\s+bgp\s+(?P<asn>\d+)(?:\s+vrf\s+(?P<vrf>\S+))?$',
+            re.IGNORECASE
+        )
+
+        def ensure_neighbor(neighbors: Dict[str, Dict[str, Any]], addr: str) -> Dict[str, Any]:
+            if addr not in neighbors:
+                neighbors[addr] = {'peer_addr': addr}
+            return neighbors[addr]
+
+        def apply_neighbor_line(nei: Dict[str, Any], text: str) -> None:
+            text = text.strip()
+            if not text:
+                return
+            lowered = text.lower()
+
+            m = re.match(r'^remote-as\s+(?P<asn>\d+)$', text, re.IGNORECASE)
+            if m:
+                nei['remote_asn'] = int(m.group('asn'))
+                return
+            m = re.match(r'^update-source\s+(?P<if>\S+)$', text, re.IGNORECASE)
+            if m:
+                nei['update_source'] = m.group('if')
+                return
+            m = re.match(r'^route-map\s+(?P<name>\S+)\s+(?P<dir>in|out)$', text, re.IGNORECASE)
+            if m:
+                nei[f"policy_{m.group('dir').lower()}"] = m.group('name')
+                return
+            m = re.match(r'^description\s+(?P<desc>.+)$', text, re.IGNORECASE)
+            if m:
+                nei['description'] = m.group('desc').strip()
+                return
+            m = re.match(r'^timers\s+(?P<keepalive>\d+)\s+(?P<hold>\d+)$', text, re.IGNORECASE)
+            if m:
+                nei['timers'] = f"{m.group('keepalive')} {m.group('hold')}"
+                return
+            m = re.match(r'^local-as\s+(?P<asn>\d+)', text, re.IGNORECASE)
+            if m:
+                nei['local_as'] = int(m.group('asn'))
+                return
+            m = re.match(r'^ebgp-multihop\s+(?P<hop>\d+)', text, re.IGNORECASE)
+            if m:
+                nei['ebgp_multihop'] = int(m.group('hop'))
+                return
+            if lowered == 'shutdown':
+                nei['admin_down'] = True
+                return
+            if lowered == 'bfd':
+                nei['bfd'] = True
+                return
+            if lowered == 'next-hop-self':
+                nei['next_hop_self'] = True
+
+        processes = []
+        if not self.config_tree:
+            return processes
+
+        for node in self.config_tree:
+            header = header_pattern.match(node['content'].strip())
+            if not header:
+                continue
+
+            process = {
+                'local_asn': int(header.group('asn')),
+                'networks': [],
+                'redistribute': [],
+                'neighbors': {},
+            }
+            if header.group('vrf'):
+                process['vrf'] = header.group('vrf')
+
+            def walk(children, neighbor: Optional[Dict[str, Any]]) -> None:
+                for child in children:
+                    content = child['content'].strip()
+                    if not content or content.startswith('!'):
+                        continue
+
+                    # neighbor 块头（NX-OS）: neighbor <ip> 单独一行, 属性在子节点里
+                    m = re.match(r'^neighbor\s+(?P<addr>[\d.]+)\s*$', content, re.IGNORECASE)
+                    if m:
+                        nei = ensure_neighbor(process['neighbors'], m.group('addr'))
+                        walk(child['child'], nei)
+                        continue
+
+                    # neighbor 单行属性（IOS）: neighbor <ip> <attr>
+                    m = re.match(r'^neighbor\s+(?P<addr>[\d.]+)\s+(?P<rest>.+)$', content, re.IGNORECASE)
+                    if m:
+                        nei = ensure_neighbor(process['neighbors'], m.group('addr'))
+                        apply_neighbor_line(nei, m.group('rest'))
+                        walk(child['child'], nei)
+                        continue
+
+                    # address-family 只是作用域, 内部条目自带 neighbor 地址
+                    if re.match(r'^address-family\b', content, re.IGNORECASE):
+                        walk(child['child'], neighbor)
+                        continue
+
+                    # neighbor 块内的裸属性行
+                    if neighbor is not None:
+                        apply_neighbor_line(neighbor, content)
+
+                    # router bgp / address-family 级配置
+                    m = re.match(r'^router-id\s+(?P<rid>[\d.]+)$', content, re.IGNORECASE)
+                    if m:
+                        process['router_id'] = m.group('rid')
+                        continue
+
+                    m = re.match(r'^network\s+(?P<prefix>\S+)', content, re.IGNORECASE)
+                    if m:
+                        cidr = self._normalize_cidr(m.group('prefix'))
+                        if cidr and cidr not in process['networks']:
+                            process['networks'].append(cidr)
+                        continue
+
+                    m = re.match(
+                        r'^redistribute\s+(?P<proto>\S+)(?P<rest>.*)$', content, re.IGNORECASE
+                    )
+                    if m:
+                        process['redistribute'].append(
+                            self._parse_redistribute(m.group('proto'), m.group('rest'))
+                        )
+
+            walk(node['child'], None)
+            process['neighbors'] = list(process['neighbors'].values())
+            processes.append(process)
+
+        logger.info(f"[{self.vendor}] 解析到 {len(processes)} 个 BGP 进程")
+        for process in processes:
+            logger.debug(
+                f"  - AS{process['local_asn']}: "
+                f"{len(process['neighbors'])} 个邻居, {len(process['networks'])} 条 network"
+            )
+
+        return processes
+
+    def parse_ospf(self) -> List[Dict[str, Any]]:
+        """
+        解析 OSPF 本端事实
+
+        OSPF 的会话在接口上：`ip ospf <pid> area <area>`（IOS）/
+        `ip router ospf <pid> area <area>`（NX-OS），cost、BFD 也都在
+        接口块里，所以这里同时扫 `router ospf` 和 `interface` 两类节点。
+
+        产出每个进程的 process_id / router-id / redistribute / network 语句，
+        以及启用 OSPF 的接口（含 local_ip、掩码、area、cost、passive、bfd）。
+        remote_ip 不在这里推，组装阶段按网段配对。
+
+        Returns:
+            List[Dict[str, Any]]: 解析结果
+        """
+        header_pattern = re.compile(
+            r'^router\s+ospf\s+(?P<pid>\S+)(?:\s+vrf\s+(?P<vrf>\S+))?$',
+            re.IGNORECASE
+        )
+        interface_pattern = re.compile(r'^interface\s+(?P<name>\S+)$', re.IGNORECASE)
+
+        # IOS 的 network 语句: network 10.0.0.0 0.255.255.255 area 0
+        network_pattern = re.compile(
+            r'^network\s+(?P<ip>\S+)\s+(?P<wildcard>\S+)\s+area\s+(?P<area>\S+)$',
+            re.IGNORECASE
+        )
+
+        processes: Dict[str, Dict[str, Any]] = {}
+        if not self.config_tree:
+            return []
+
+        for node in self.config_tree:
+            header = header_pattern.match(node['content'].strip())
+            if not header:
+                continue
+
+            pid = header.group('pid')
+            process = processes.setdefault(pid, {
+                'process_id': pid,
+                'redistribute': [],
+                'networks': [],
+            })
+            if header.group('vrf'):
+                process['vrf'] = header.group('vrf')
+
+            for child in node['child']:
+                content = child['content'].strip()
+                if not content or content.startswith('!'):
+                    continue
+
+                m = re.match(r'^router-id\s+(?P<rid>[\d.]+)$', content, re.IGNORECASE)
+                if m:
+                    process['router_id'] = m.group('rid')
+                    continue
+
+                m = re.match(
+                    r'^redistribute\s+(?P<proto>\S+)(?P<rest>.*)$', content, re.IGNORECASE
+                )
+                if m:
+                    process['redistribute'].append(
+                        self._parse_redistribute(m.group('proto'), m.group('rest'))
+                    )
+                    continue
+
+                m = network_pattern.match(content)
+                if m:
+                    try:
+                        length = wildcard2length(m.group('wildcard'))
+                        subnet = getNet(m.group('ip'), length2netmask(length))
+                    except ValueError:
+                        logger.debug(f"[{self.vendor}] 忽略无法识别的 OSPF network: {content}")
+                        continue
+                    process['networks'].append({'subnet': f'{subnet}/{length}',
+                                                'area': m.group('area')})
+                    continue
+
+                m = re.match(r'^passive-interface\s+(?P<name>\S+)', content, re.IGNORECASE)
+                if m:
+                    process.setdefault('passive_interfaces', []).append(m.group('name'))
+
+        # 接口层：OSPF 使能 + 接口地址 / cost
+        interfaces_by_pid: Dict[str, List[Dict[str, Any]]] = {}
+
+        for node in self.config_tree:
+            iface_match = interface_pattern.match(node['content'].strip())
+            if not iface_match:
+                continue
+
+            if_name = iface_match.group('name')
+            local_ip = None
+            local_prefix = None
+            subnet = None
+            cost = None
+            passive = False
+            bfd = False
+            network_type = None
+            priority = None
+            ospf_areas = []
+
+            for child in node['child']:
+                content = child['content'].strip()
+                if not content or content.startswith('!'):
+                    continue
+
+                tokens = content.split()
+
+                # 接口地址: NX-OS `ip address a.b.c.d/len`, IOS `ip address ip mask`
+                if len(tokens) >= 3 and tokens[0].lower() == 'ip' and tokens[1].lower() == 'address':
+                    if 'secondary' in (t.lower() for t in tokens[3:]):
+                        continue
+                    if '/' in tokens[2]:
+                        cidr = tokens[2]
+                    elif len(tokens) >= 4:
+                        cidr = f'{tokens[2]}/{tokens[3]}'
+                    else:
+                        continue
+                    try:
+                        ip_iface = ipaddress.ip_interface(cidr)
+                    except ValueError:
+                        logger.debug(f"[{self.vendor}] 忽略无法识别的接口地址: {content}")
+                        continue
+                    if ip_iface.version != 4:
+                        continue
+                    local_ip = str(ip_iface.ip)
+                    local_prefix = ip_iface.network.prefixlen
+                    subnet = f'{ip_iface.network.network_address}/{local_prefix}'
+                    continue
+
+                # OSPF 使能: `ip ospf <pid> area <area>` / `ip router ospf <pid> area <area>`
+                m = re.match(
+                    r'^ip\s+(?:router\s+)?ospf\s+(?P<pid>\S+)\s+area\s+(?P<area>\S+)$',
+                    content, re.IGNORECASE
+                )
+                if m:
+                    ospf_areas.append((m.group('pid'), m.group('area')))
+                    continue
+
+                m = re.match(r'^ip\s+ospf\s+cost\s+(?P<cost>\d+)$', content, re.IGNORECASE)
+                if m:
+                    cost = int(m.group('cost'))
+                    continue
+
+                if re.match(r'^ip\s+(?:router\s+)?ospf\s+passive-interface$',
+                            content, re.IGNORECASE):
+                    passive = True
+                    continue
+
+                if re.match(r'^ip\s+ospf\s+bfd$', content, re.IGNORECASE):
+                    bfd = True
+                    continue
+
+                m = re.match(r'^ip\s+ospf\s+network\s+(?P<type>\S+)$', content, re.IGNORECASE)
+                if m:
+                    network_type = m.group('type')
+                    continue
+
+                m = re.match(r'^ip\s+ospf\s+priority\s+(?P<priority>\d+)$',
+                             content, re.IGNORECASE)
+                if m:
+                    priority = int(m.group('priority'))
+
+            for pid, area in ospf_areas:
+                entry: Dict[str, Any] = {
+                    'local_if': if_name,
+                    'process_id': pid,
+                    'area': area,
+                }
+                if local_ip is not None:
+                    entry['local_ip'] = local_ip
+                    entry['local_prefix'] = local_prefix
+                    entry['subnet'] = subnet
+                if cost is not None:
+                    entry['cost'] = cost
+                if passive:
+                    entry['passive'] = True
+                if bfd:
+                    entry['bfd'] = True
+                if network_type is not None:
+                    entry['network_type'] = network_type
+                if priority is not None:
+                    entry['priority'] = priority
+                interfaces_by_pid.setdefault(pid, []).append(entry)
+
+        result = []
+        for pid, process in processes.items():
+            process['interfaces'] = interfaces_by_pid.pop(pid, [])
+            result.append(process)
+
+        # 接口上引用了未显式配置 router ospf 的进程, 也要保留
+        for pid in sorted(interfaces_by_pid):
+            result.append({'process_id': pid, 'interfaces': interfaces_by_pid[pid]})
+
+        logger.info(f"[{self.vendor}] 解析到 {len(result)} 个 OSPF 进程")
+        for process in result:
+            logger.debug(
+                f"  - ospf {process['process_id']}: "
+                f"{len(process['interfaces'])} 个使能接口"
+            )
+
+        return result
+
+    def parse_route_policy(self) -> List[Dict[str, Any]]:
+        """
+        解析 route-map 条目（只提取规则，不展开 prefix-list）
+
+        记录 `match ip address prefix-list <name>` 引用的 prefix-list 名和
+        `match ip address <acl>` 的 ACL 名，网段内容由 `parse_prefix_lists()` /
+        `parse_access_lists()` 各自产出，本方法不重复展开。set 子句支持
+        `as-path prepend / local-preference / metric / weight`，其余
+        match / set 子句（community、as-path-filter、match interface 等）
+        记进 `unsupported` 并置 `unresolved=1`。
+
+        不做引用过滤，设备上配置的 route-map 全部产出；哪些被 neighbor 或
+        redistribute 引用由组装阶段判断。
+
+        Returns:
+            List[Dict[str, Any]]: 每条 route-map 条目一项
+        """
+        header_pattern = re.compile(
+            r'^route-map\s+(?P<name>\S+)\s+(?P<action>permit|deny)'
+            r'(?:\s+(?P<seq>\d+))?$',
+            re.IGNORECASE
+        )
+
+        maps: Dict[str, List[Dict[str, Any]]] = {}
+        if not self.config_tree:
+            return []
+
+        for node in self.config_tree:
+            header = header_pattern.match(node['content'].strip())
+            if not header:
+                continue
+
+            name = header.group('name')
+            action = header.group('action').lower()
+            entries = maps.setdefault(name, [])
+
+            seq = int(header.group('seq')) if header.group('seq') else None
+            if seq is None:
+                seq = max((e['seq'] for e in entries), default=0) + 10
+
+            attrs: Dict[str, Any] = {}
+            unsupported: List[str] = []
+            unresolved = 0
+
+            for child in node['child']:
+                line = child['content'].strip()
+                if not line or line.startswith('!'):
+                    continue
+
+                lowered = line.lower()
+
+                # 描述行不影响匹配语义
+                if lowered.startswith('description '):
+                    continue
+
+                if lowered.startswith('match '):
+                    rest = line[len('match '):].strip()
+
+                    if rest.lower().startswith('ip address prefix-list '):
+                        names = attrs.setdefault('match_prefix_list', [])
+                        for pl_name in rest[len('ip address prefix-list '):].split():
+                            if pl_name not in names:
+                                names.append(pl_name)
+                        continue
+
+                    if rest.lower().startswith('ip address '):
+                        attrs['match_acl'] = rest[len('ip address '):].strip()
+                        continue
+
+                    unsupported.append(line)
+                    unresolved = 1
+                    continue
+
+                if lowered.startswith('set '):
+                    rest = line[len('set '):].strip()
+
+                    m = re.match(r'^as-path\s+prepend\s+(?P<asns>.+)$', rest, re.IGNORECASE)
+                    if m:
+                        tokens = m.group('asns').split()
+                        if all(t.isdigit() for t in tokens):
+                            attrs['set_prepend'] = [int(t) for t in tokens]
+                        else:
+                            unsupported.append(line)
+                            unresolved = 1
+                        continue
+
+                    m = re.match(r'^local-preference\s+(?P<value>\d+)$', rest, re.IGNORECASE)
+                    if m:
+                        attrs['set_local_pref'] = int(m.group('value'))
+                        continue
+
+                    m = re.match(r'^metric\s+(?P<value>\d+)$', rest, re.IGNORECASE)
+                    if m:
+                        attrs['set_med'] = int(m.group('value'))
+                        continue
+
+                    m = re.match(r'^weight\s+(?P<value>\d+)$', rest, re.IGNORECASE)
+                    if m:
+                        attrs['set_weight'] = int(m.group('value'))
+                        continue
+
+                    unsupported.append(line)
+                    unresolved = 1
+                    continue
+
+                # continue / on-match 等控制流不属于展开范围
+                unsupported.append(line)
+                unresolved = 1
+
+            if unsupported:
+                attrs['unsupported'] = unsupported
+
+            entries.append({
+                'policy_name': name,
+                'seq': seq,
+                'action': action,
+                'unresolved': unresolved,
+                'attrs': attrs,
+            })
+
+        result = []
+        for name, entries in maps.items():
+            entries.sort(key=lambda e: e['seq'])
+            result.extend(entries)
+
+        logger.info(f"[{self.vendor}] 解析到 {len(result)} 条 route-map 规则")
+        for name, entries in maps.items():
+            logger.debug(f"  - {name}: {len(entries)} 条")
+
+        return result
+
 
 # ==================== 测试代码 ====================
 
@@ -626,3 +1152,105 @@ ip access-list route-map-ospf
         print(f"\n  端口组: {group.name}")
         for entry in group.entries:
             print(f"      {json.dumps(entry.to_dict(), ensure_ascii=False)}")
+
+    # ---------------- L3 路由配置示例 ----------------
+    # bbs1_dc09_m01 形态（NX-OS）：neighbor 块 + address-family 下挂策略，
+    # 另有 shutdown 邻居和一个只在 NAT 用、不应进 l3_policy 的 route-map。
+    l3_nx_config = '''
+interface Ethernet1/5
+  description to-dc07
+  ip address 172.28.2.26/30
+interface Ethernet1/27
+  ip address 172.21.40.57/30
+interface port-channel4000
+  ip address 172.21.40.1/30
+router bgp 4200090000
+  router-id 172.21.32.3
+  address-family ipv4 unicast
+    network 10.128.0.0/12
+    network 172.21.32.0/19
+  neighbor 172.21.40.2
+    remote-as 4200090000
+    update-source port-channel4000
+    next-hop-self
+  neighbor 172.21.40.58
+    remote-as 4200090104
+    bfd
+  neighbor 172.28.2.25
+    remote-as 65107
+    bfd
+    address-family ipv4 unicast
+      route-map rp_dc09_to_dc07_in in
+      route-map rp_dc09_to_dc07_out out
+  neighbor 172.21.48.166
+    remote-as 4200091011
+    shutdown
+ip prefix-list pl_dc07_default seq 10 permit 0.0.0.0/0
+ip prefix-list pl_dc07_default seq 20 permit 10.19.0.0/16 le 18
+ip prefix-list pl_dc09_global seq 10 permit 10.128.0.0/12
+ip prefix-list pl_dc09_global seq 20 permit 172.21.32.0/19 ge 19 le 24
+route-map rp_dc09_to_dc07_in permit 10
+  match ip address prefix-list pl_dc07_default
+  set as-path prepend 4200090000 4200090000 4200090000 4200090000 4200090000
+route-map rp_dc09_to_dc07_in permit 20
+  match ip address prefix-list pl_dc09_global
+  set local-preference 200
+route-map rp_dc09_to_dc07_out permit 10
+route-map rm_nat permit 10
+  match interface Ethernet1/5
+  set ip next-hop 1.1.1.1
+'''
+
+    # edr1_dc09_m01 形态（IOS）：OSPF 在接口上使能，route-map 用标准 ACL 匹配，
+    # 且只挂在 redistribute static 上。
+    l3_ios_config = '''
+interface GigabitEthernet0/1
+ description bds1.net.dc03::eth1/39::L3
+ ip address 172.21.8.58 255.255.255.252
+ ip ospf authentication message-digest
+ ip ospf bfd
+ ip ospf cost 30
+ ip ospf 1 area 0
+interface GigabitEthernet0/0
+ ip address 172.21.8.65 255.255.255.252
+ ip ospf authentication message-digest
+ ip ospf cost 1
+ ip ospf 1 area 0
+router ospf 1
+ router-id 172.21.0.9
+ redistribute static metric-type 1 subnets route-map redisbute-ospf
+router bgp 4200090107
+ neighbor 172.21.8.57 remote-as 4200090104
+ neighbor 172.21.8.57 bfd
+ neighbor 172.21.8.57 timers 1 3
+ip access-list standard route-map-ospf
+ permit 9.234.1.0 0.0.0.255
+ permit 9.234.101.0 0.0.0.255
+route-map redisbute-ospf permit 10
+ match ip address route-map-ospf
+route-map unipay-produce permit 10
+ match interface GigabitEthernet0/1
+'''
+
+    print("\n" + "=" * 60)
+    print("L3 路由配置解析测试（NX-OS / bbs1_dc09_m01）")
+    print("=" * 60)
+    parser = get_parser('cisco_nx', l3_nx_config)
+    l3_result = parser.parse(sections=['bgp', 'ospf', 'route_policy'])
+    print(json.dumps({
+        'bgp': l3_result.bgp,
+        'ospf': l3_result.ospf,
+        'route_policy': l3_result.route_policy,
+    }, ensure_ascii=False, indent=2))
+
+    print("\n" + "=" * 60)
+    print("L3 路由配置解析测试（IOS / edr1_dc09_m01）")
+    print("=" * 60)
+    parser = get_parser('cisco_ios', l3_ios_config)
+    l3_result = parser.parse(sections=['bgp', 'ospf', 'route_policy'])
+    print(json.dumps({
+        'bgp': l3_result.bgp,
+        'ospf': l3_result.ospf,
+        'route_policy': l3_result.route_policy,
+    }, ensure_ascii=False, indent=2))
+

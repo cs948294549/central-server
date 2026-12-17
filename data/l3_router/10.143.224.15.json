@@ -1,0 +1,424 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.143.224.15",
+    "sysname": "bbs1_dc09_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1796639387",
+    "collect_time": 1797405981
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 11,
+    "l3_policy": 12
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200090000,
+          "router_id": "172.21.32.3",
+          "networks": [
+            "10.128.0.0/12",
+            "172.21.32.0/19",
+            "172.21.32.3/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc09:10.143.224.15:port-channel4000:172.21.40.2",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.1",
+      "local_if": "port-channel4000",
+      "peer_addr": "172.21.40.2",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090000,
+        "next_hop_self": true,
+        "update_source": "port-channel4000"
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/29:172.21.40.6",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.5",
+      "local_if": "Ethernet1/29",
+      "peer_addr": "172.21.40.6",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090101,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/30:172.21.40.10",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.9",
+      "local_if": "Ethernet1/30",
+      "peer_addr": "172.21.40.10",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090101,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/31:172.21.40.14",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.13",
+      "local_if": "Ethernet1/31",
+      "peer_addr": "172.21.40.14",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090011,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/32:172.21.40.18",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.17",
+      "local_if": "Ethernet1/32",
+      "peer_addr": "172.21.40.18",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090011,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/27:172.21.40.58",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.57",
+      "local_if": "Ethernet1/27",
+      "peer_addr": "172.21.40.58",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090104,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/28:172.21.40.62",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.21.40.61",
+      "local_if": "Ethernet1/28",
+      "peer_addr": "172.21.40.62",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200090104,
+        "bfd": true
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/5:172.28.2.25",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.28.2.26",
+      "local_if": "Ethernet1/5",
+      "peer_addr": "172.28.2.25",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 65107,
+        "bfd": true,
+        "policy_in": "rp_dc09_to_dc07_in",
+        "policy_out": "rp_dc09_to_dc07_out"
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/6:172.28.2.49",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.28.2.50",
+      "local_if": "Ethernet1/6",
+      "peer_addr": "172.28.2.49",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 65107,
+        "bfd": true,
+        "policy_in": "rp_dc09_to_dc07_in",
+        "policy_out": "rp_dc09_to_dc07_out"
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/7:172.28.2.114",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.28.2.113",
+      "local_if": "Ethernet1/7",
+      "peer_addr": "172.28.2.114",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200050000,
+        "bfd": true,
+        "policy_in": "rp_dc09_to_dc05_in",
+        "policy_out": "rp_dc09_to_dc05_out"
+      },
+      "src_log_id": 2881
+    },
+    {
+      "session_id": "dc09:10.143.224.15:Ethernet1/8:172.28.2.134",
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "local_ip": "172.28.2.133",
+      "local_if": "Ethernet1/8",
+      "peer_addr": "172.28.2.134",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090000,
+        "remote_asn": 4200050000,
+        "bfd": true,
+        "policy_in": "rp_dc09_to_dc05_in",
+        "policy_out": "rp_dc09_to_dc05_out"
+      },
+      "src_log_id": 2881
+    }
+  ],
+  "l3_policy": [
+    {
+      "policy_name": "rp_dc09_to_dc05_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ],
+        "set_prepend": [
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc05_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc05_out",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc05_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc07_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ],
+        "set_prepend": [
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc07_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc07_out",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_dc09_to_dc07_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_temp_dc07_add_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ],
+        "set_prepend": [
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000,
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_temp_dc07_add_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_temp_dc07_add_out",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ],
+        "set_prepend": [
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    },
+    {
+      "policy_name": "rp_temp_dc07_add_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090000
+        ]
+      },
+      "ip": "10.143.224.15",
+      "sysname": "bbs1_dc09_m01",
+      "src_log_id": 2881
+    }
+  ]
+}

@@ -1,0 +1,555 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.143.224.19",
+    "sysname": "cbs1_dc09_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1797395051",
+    "collect_time": 1797405981
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 12,
+    "l3_policy": 18
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200090104,
+          "router_id": "172.21.32.10",
+          "networks": [
+            "172.21.32.10/32"
+          ],
+          "redistribute": []
+        },
+        {
+          "type": "ospf",
+          "process_id": "1",
+          "area": [
+            "0.0.0.0"
+          ],
+          "networks": [],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc09:10.143.224.19:Ethernet1/12:172.17.200.50",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.17.200.49",
+      "local_if": "Ethernet1/12",
+      "peer_addr": "172.17.200.50",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200010000,
+        "bfd": true,
+        "policy_in": "rp_bj_to_dc09_in_new",
+        "policy_out": "rp_bj_to_dc09_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Ethernet1/21:172.21.8.58",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.21.8.57",
+      "local_if": "Ethernet1/21",
+      "peer_addr": "172.21.8.58",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200090107
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:port-channel4000:172.21.40.54",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.21.40.53",
+      "local_if": "port-channel4000",
+      "peer_addr": "172.21.40.54",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200090104,
+        "next_hop_self": true,
+        "update_source": "port-channel4000"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Ethernet1/49:172.21.40.57",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.21.40.58",
+      "local_if": "Ethernet1/49",
+      "peer_addr": "172.21.40.57",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200090000,
+        "bfd": true
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Ethernet1/50:172.21.40.65",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.21.40.66",
+      "local_if": "Ethernet1/50",
+      "peer_addr": "172.21.40.65",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200090000,
+        "bfd": true
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Vlan101:172.28.2.14",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.28.2.13",
+      "local_if": "Vlan101",
+      "peer_addr": "172.28.2.14",
+      "proto": "ebgp",
+      "admin_down": 1,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 45090,
+        "bfd": true,
+        "policy_in": "rp_qcloud_ccn1_in",
+        "policy_out": "rp_qcloud_ccn1_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Vlan103:172.28.2.22",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.28.2.21",
+      "local_if": "Vlan103",
+      "peer_addr": "172.28.2.22",
+      "proto": "ebgp",
+      "admin_down": 1,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 45090,
+        "bfd": true,
+        "policy_in": "rp_qcloud_ccn2_in",
+        "policy_out": "rp_qcloud_ccn2_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Vlan105:172.28.2.62",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.28.2.61",
+      "local_if": "Vlan105",
+      "peer_addr": "172.28.2.62",
+      "proto": "ebgp",
+      "admin_down": 1,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 45090,
+        "bfd": true,
+        "policy_in": "rp_qcloud_ccn3_in",
+        "policy_out": "rp_qcloud_ccn3_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Vlan107:172.28.2.94",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.28.2.93",
+      "local_if": "Vlan107",
+      "peer_addr": "172.28.2.94",
+      "proto": "ebgp",
+      "admin_down": 1,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 45090,
+        "bfd": true,
+        "policy_in": "rp_qcloud_ccn4_in",
+        "policy_out": "rp_qcloud_ccn4_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Vlan200:172.28.2.150",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.28.2.149",
+      "local_if": "Vlan200",
+      "peer_addr": "172.28.2.150",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 137718,
+        "bfd": true,
+        "policy_in": "rp_huoshan_cen1_in",
+        "policy_out": "rp_huoshan_cen1_out"
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:unknown:172.28.2.154",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "peer_addr": "172.28.2.154",
+      "proto": "ebgp",
+      "admin_down": 1,
+      "attrs": {
+        "local_asn": 4200090104,
+        "remote_asn": 4200190104,
+        "bfd": true
+      },
+      "src_log_id": 3048
+    },
+    {
+      "session_id": "dc09:10.143.224.19:Ethernet1/21:ospf",
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "local_ip": "172.21.8.57",
+      "local_if": "Ethernet1/21",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.21.8.56/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 30
+      },
+      "src_log_id": 3048
+    }
+  ],
+  "l3_policy": [
+    {
+      "policy_name": "rp_bj_to_dc09_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_bj_to_dc09"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_bj_to_dc09_in_new",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_bj_to_dc09_new"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_bj_to_dc09_out",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_huoshan_cen1_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_huoshan_cen1"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_huoshan_cen1_out",
+      "seq": 10,
+      "action": "deny",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_huoshan_cen1_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn1_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          45090,
+          45090,
+          45090,
+          45090
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn1_out",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn1_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn2_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_qcloud_ccn2"
+        ],
+        "set_prepend": [
+          45090,
+          45090,
+          45090
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn2_out",
+      "seq": 10,
+      "action": "deny",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn2_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn3_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_qcloud_ccn3",
+          "pl_qcloud_hk_proxy"
+        ],
+        "set_prepend": [
+          45090,
+          45090,
+          45090
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn3_out",
+      "seq": 10,
+      "action": "deny",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn3_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn4_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_qcloud_ccn4"
+        ],
+        "set_prepend": [
+          45090,
+          45090,
+          45090
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn4_out",
+      "seq": 10,
+      "action": "deny",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    },
+    {
+      "policy_name": "rp_qcloud_ccn4_out",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ],
+        "set_prepend": [
+          4200090104,
+          4200090104,
+          4200090104
+        ]
+      },
+      "ip": "10.143.224.19",
+      "sysname": "cbs1_dc09_m01",
+      "src_log_id": 3048
+    }
+  ]
+}

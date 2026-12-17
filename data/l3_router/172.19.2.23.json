@@ -1,0 +1,26 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "172.19.2.23",
+    "sysname": "rsw1_corp_wf_m04_1.23",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1792462001",
+    "collect_time": 1797406001
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 0,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "172.19.2.23",
+      "sysname": "rsw1_corp_wf_m04_1.23",
+      "vendor": "cisco_nx",
+      "routers": []
+    }
+  ],
+  "l3_router_peer": [],
+  "l3_policy": []
+}

@@ -1,0 +1,87 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.143.232.28",
+    "sysname": "rsw2_mdu9_prod_dc09_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793946299",
+    "collect_time": 1797405981
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 3,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.143.232.28",
+      "sysname": "rsw2_mdu9_prod_dc09_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200091009,
+          "router_id": "172.21.34.18",
+          "networks": [
+            "10.129.0.0/19",
+            "172.21.34.18/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc09:10.143.232.28:Vlan10:172.21.36.1",
+      "ip": "10.143.232.28",
+      "sysname": "rsw2_mdu9_prod_dc09_m01",
+      "local_ip": "172.21.36.2",
+      "local_if": "Vlan10",
+      "peer_addr": "172.21.36.1",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200091009,
+        "remote_asn": 4200091009,
+        "next_hop_self": true,
+        "update_source": "Vlan10"
+      },
+      "src_log_id": 2088
+    },
+    {
+      "session_id": "dc09:10.143.232.28:port-channel1001:172.21.48.133",
+      "ip": "10.143.232.28",
+      "sysname": "rsw2_mdu9_prod_dc09_m01",
+      "local_ip": "172.21.48.134",
+      "local_if": "port-channel1001",
+      "peer_addr": "172.21.48.133",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200091009,
+        "remote_asn": 4200090011,
+        "bfd": true
+      },
+      "src_log_id": 2088
+    },
+    {
+      "session_id": "dc09:10.143.232.28:port-channel1002:172.21.48.141",
+      "ip": "10.143.232.28",
+      "sysname": "rsw2_mdu9_prod_dc09_m01",
+      "local_ip": "172.21.48.142",
+      "local_if": "port-channel1002",
+      "peer_addr": "172.21.48.141",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200091009,
+        "remote_asn": 4200090011,
+        "bfd": true
+      },
+      "src_log_id": 2088
+    }
+  ],
+  "l3_policy": []
+}

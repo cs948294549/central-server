@@ -1,0 +1,26 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "172.25.250.30",
+    "sysname": "rsw2_ser_corp_hz_m09_1.96",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793949362",
+    "collect_time": 1797406006
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 0,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "172.25.250.30",
+      "sysname": "rsw2_ser_corp_hz_m09_1.96",
+      "vendor": "cisco_nx",
+      "routers": []
+    }
+  ],
+  "l3_router_peer": [],
+  "l3_policy": []
+}

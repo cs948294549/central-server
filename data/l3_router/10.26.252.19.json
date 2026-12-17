@@ -1,0 +1,86 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.26.252.19",
+    "sysname": "rsw2_mdu2_prod_dc19_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793946280",
+    "collect_time": 1797405986
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 3,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.26.252.19",
+      "sysname": "rsw2_mdu2_prod_dc19_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200191002,
+          "router_id": "172.21.64.19",
+          "networks": [
+            "10.26.16.0/20",
+            "172.21.64.19/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc19:10.26.252.19:Vlan10:172.21.68.5",
+      "ip": "10.26.252.19",
+      "sysname": "rsw2_mdu2_prod_dc19_m01",
+      "local_ip": "172.21.68.6",
+      "local_if": "Vlan10",
+      "peer_addr": "172.21.68.5",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191002,
+        "remote_asn": 4200191002,
+        "bfd": true
+      },
+      "src_log_id": 2043
+    },
+    {
+      "session_id": "dc19:10.26.252.19:port-channel1001:172.21.80.21",
+      "ip": "10.26.252.19",
+      "sysname": "rsw2_mdu2_prod_dc19_m01",
+      "local_ip": "172.21.80.22",
+      "local_if": "port-channel1001",
+      "peer_addr": "172.21.80.21",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191002,
+        "remote_asn": 4200190001,
+        "bfd": true
+      },
+      "src_log_id": 2043
+    },
+    {
+      "session_id": "dc19:10.26.252.19:port-channel1002:172.21.80.29",
+      "ip": "10.26.252.19",
+      "sysname": "rsw2_mdu2_prod_dc19_m01",
+      "local_ip": "172.21.80.30",
+      "local_if": "port-channel1002",
+      "peer_addr": "172.21.80.29",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191002,
+        "remote_asn": 4200190001,
+        "bfd": true
+      },
+      "src_log_id": 2043
+    }
+  ],
+  "l3_policy": []
+}

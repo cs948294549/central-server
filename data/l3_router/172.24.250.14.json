@@ -1,0 +1,123 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "172.24.250.14",
+    "sysname": "csw2_corp_bj_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793949330",
+    "collect_time": 1797406002
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 2,
+    "l3_policy": 3
+  },
+  "l3_router": [
+    {
+      "device_ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200010001,
+          "router_id": "172.17.0.14",
+          "networks": [
+            "172.17.0.14/32",
+            "172.17.200.24/30"
+          ],
+          "redistribute": [
+            {
+              "proto": "direct",
+              "route_map": "rp_direct_to_bgp"
+            },
+            {
+              "proto": "static",
+              "route_map": "rp_static_to_bgp"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "unknown:172.24.250.14:Ethernet1/48:172.17.200.25",
+      "ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "local_ip": "172.17.200.26",
+      "local_if": "Ethernet1/48",
+      "peer_addr": "172.17.200.25",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200010001,
+        "remote_asn": 4200010000,
+        "bfd": true
+      },
+      "src_log_id": 2369
+    },
+    {
+      "session_id": "unknown:172.24.250.14:Vlan10:172.17.200.29",
+      "ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "local_ip": "172.17.200.30",
+      "local_if": "Vlan10",
+      "peer_addr": "172.17.200.29",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200010001,
+        "remote_asn": 4200010001,
+        "next_hop_self": true,
+        "update_source": "Vlan10"
+      },
+      "src_log_id": 2369
+    }
+  ],
+  "l3_policy": [
+    {
+      "policy_name": "rp_default",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "src_log_id": 2369
+    },
+    {
+      "policy_name": "rp_direct_to_bgp",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_corp_bj"
+        ]
+      },
+      "ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "src_log_id": 2369
+    },
+    {
+      "policy_name": "rp_static_to_bgp",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_corp_bj"
+        ]
+      },
+      "ip": "172.24.250.14",
+      "sysname": "csw2_corp_bj_m01",
+      "src_log_id": 2369
+    }
+  ]
+}

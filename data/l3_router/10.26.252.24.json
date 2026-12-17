@@ -1,0 +1,88 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.26.252.24",
+    "sysname": "rsw1_mdu4_prod_dc19_m02",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793946278",
+    "collect_time": 1797405986
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 3,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.26.252.24",
+      "sysname": "rsw1_mdu4_prod_dc19_m02",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 4200191004,
+          "router_id": "172.21.64.24",
+          "networks": [
+            "10.26.48.0/20",
+            "172.21.64.24/32"
+          ],
+          "redistribute": []
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc19:10.26.252.24:Vlan10:172.21.68.14",
+      "ip": "10.26.252.24",
+      "sysname": "rsw1_mdu4_prod_dc19_m02",
+      "local_ip": "172.21.68.13",
+      "local_if": "Vlan10",
+      "peer_addr": "172.21.68.14",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191004,
+        "remote_asn": 4200191004,
+        "bfd": true,
+        "next_hop_self": true,
+        "update_source": "Vlan10"
+      },
+      "src_log_id": 2036
+    },
+    {
+      "session_id": "dc19:10.26.252.24:port-channel1001:172.21.80.49",
+      "ip": "10.26.252.24",
+      "sysname": "rsw1_mdu4_prod_dc19_m02",
+      "local_ip": "172.21.80.50",
+      "local_if": "port-channel1001",
+      "peer_addr": "172.21.80.49",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191004,
+        "remote_asn": 4200190010,
+        "bfd": true
+      },
+      "src_log_id": 2036
+    },
+    {
+      "session_id": "dc19:10.26.252.24:port-channel1002:172.21.80.57",
+      "ip": "10.26.252.24",
+      "sysname": "rsw1_mdu4_prod_dc19_m02",
+      "local_ip": "172.21.80.58",
+      "local_if": "port-channel1002",
+      "peer_addr": "172.21.80.57",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 4200191004,
+        "remote_asn": 4200190010,
+        "bfd": true
+      },
+      "src_log_id": 2036
+    }
+  ],
+  "l3_policy": []
+}

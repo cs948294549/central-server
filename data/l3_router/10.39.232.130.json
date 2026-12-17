@@ -1,0 +1,119 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.39.232.130",
+    "sysname": "rsw2_mdu55_prod_dc07_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1796024178",
+    "collect_time": 1797405990
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 5,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "ospf",
+          "process_id": "1",
+          "router_id": "172.20.194.120",
+          "area": [
+            "0.0.0.55"
+          ],
+          "networks": [],
+          "redistribute": [],
+          "passive_interfaces": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc07:10.39.232.130:Vlan10:ospf",
+      "ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "local_ip": "172.20.196.246",
+      "local_if": "Vlan10",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.196.244/30",
+      "attrs": {
+        "area": "0.0.0.55",
+        "cost": 5,
+        "ospf_rid": "172.20.194.120"
+      },
+      "src_log_id": 2664
+    },
+    {
+      "session_id": "dc07:10.39.232.130:Vlan1000:ospf",
+      "ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "local_ip": "10.35.96.3",
+      "local_if": "Vlan1000",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "10.35.96.0/20",
+      "attrs": {
+        "area": "0.0.0.55",
+        "ospf_rid": "172.20.194.120"
+      },
+      "src_log_id": 2664
+    },
+    {
+      "session_id": "dc07:10.39.232.130:Ethernet1/49:ospf",
+      "ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "local_ip": "172.20.212.102",
+      "local_if": "Ethernet1/49",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.212.100/30",
+      "attrs": {
+        "area": "0.0.0.55",
+        "cost": 5,
+        "ospf_rid": "172.20.194.120"
+      },
+      "src_log_id": 2664
+    },
+    {
+      "session_id": "dc07:10.39.232.130:Ethernet1/50:ospf",
+      "ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "local_ip": "172.20.212.110",
+      "local_if": "Ethernet1/50",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.212.108/30",
+      "attrs": {
+        "area": "0.0.0.55",
+        "cost": 5,
+        "ospf_rid": "172.20.194.120"
+      },
+      "src_log_id": 2664
+    },
+    {
+      "session_id": "dc07:10.39.232.130:loopback0:ospf",
+      "ip": "10.39.232.130",
+      "sysname": "rsw2_mdu55_prod_dc07_m01",
+      "local_ip": "172.20.194.120",
+      "local_if": "loopback0",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.194.120/32",
+      "attrs": {
+        "area": "0.0.0.55",
+        "ospf_rid": "172.20.194.120"
+      },
+      "src_log_id": 2664
+    }
+  ],
+  "l3_policy": []
+}

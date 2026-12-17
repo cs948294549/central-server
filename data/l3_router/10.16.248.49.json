@@ -1,0 +1,119 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.16.248.49",
+    "sysname": "rsw1_mdu20_prod_dc05_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1793946285",
+    "collect_time": 1797405983
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 5,
+    "l3_policy": 0
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "ospf",
+          "process_id": "1",
+          "router_id": "172.20.128.60",
+          "area": [
+            "0.0.0.20"
+          ],
+          "networks": [],
+          "redistribute": [],
+          "passive_interfaces": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc05:10.16.248.49:Vlan10:ospf",
+      "ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "local_ip": "172.20.132.25",
+      "local_if": "Vlan10",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.132.24/30",
+      "attrs": {
+        "area": "0.0.0.20",
+        "cost": 30,
+        "ospf_rid": "172.20.128.60"
+      },
+      "src_log_id": 2058
+    },
+    {
+      "session_id": "dc05:10.16.248.49:Vlan1000:ospf",
+      "ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "local_ip": "10.16.38.2",
+      "local_if": "Vlan1000",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "10.16.38.0/23",
+      "attrs": {
+        "area": "0.0.0.20",
+        "ospf_rid": "172.20.128.60"
+      },
+      "src_log_id": 2058
+    },
+    {
+      "session_id": "dc05:10.16.248.49:port-channel1001:ospf",
+      "ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "local_ip": "172.20.145.178",
+      "local_if": "port-channel1001",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.145.176/30",
+      "attrs": {
+        "area": "0.0.0.20",
+        "cost": 5,
+        "ospf_rid": "172.20.128.60"
+      },
+      "src_log_id": 2058
+    },
+    {
+      "session_id": "dc05:10.16.248.49:port-channel1002:ospf",
+      "ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "local_ip": "172.20.145.182",
+      "local_if": "port-channel1002",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.145.180/30",
+      "attrs": {
+        "area": "0.0.0.20",
+        "cost": 5,
+        "ospf_rid": "172.20.128.60"
+      },
+      "src_log_id": 2058
+    },
+    {
+      "session_id": "dc05:10.16.248.49:loopback0:ospf",
+      "ip": "10.16.248.49",
+      "sysname": "rsw1_mdu20_prod_dc05_m01",
+      "local_ip": "172.20.128.60",
+      "local_if": "loopback0",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.128.60/32",
+      "attrs": {
+        "area": "0.0.0.20",
+        "ospf_rid": "172.20.128.60"
+      },
+      "src_log_id": 2058
+    }
+  ],
+  "l3_policy": []
+}

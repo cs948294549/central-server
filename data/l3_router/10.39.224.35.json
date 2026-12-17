@@ -1,0 +1,457 @@
+{
+  "schema": "l3_router_v1",
+  "device": {
+    "ip": "10.39.224.35",
+    "sysname": "bbs2_dc07_m01",
+    "vendor": "cisco_nx",
+    "sys_type": "cisco nx-os",
+    "config_time": "1797318478",
+    "collect_time": 1797405989
+  },
+  "counts": {
+    "l3_router": 1,
+    "l3_router_peer": 18,
+    "l3_policy": 7
+  },
+  "l3_router": [
+    {
+      "device_ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "vendor": "cisco_nx",
+      "routers": [
+        {
+          "type": "bgp",
+          "asn": 65107,
+          "router_id": "172.20.192.17",
+          "networks": [
+            "0.0.0.0/0",
+            "10.1.1.10/32",
+            "10.32.0.0/13",
+            "21.32.0.0/13",
+            "172.20.192.0/19",
+            "172.28.1.196/30"
+          ],
+          "redistribute": [
+            {
+              "proto": "ospf",
+              "route_map": "rp_ospf_to_bgp"
+            }
+          ]
+        },
+        {
+          "type": "ospf",
+          "process_id": "1",
+          "router_id": "172.20.192.17",
+          "area": [
+            "0.0.0.0"
+          ],
+          "networks": [],
+          "redistribute": [
+            {
+              "proto": "bgp",
+              "route_map": "rp_dc07_bgp_to_ospf"
+            }
+          ],
+          "passive_interfaces": [
+            "default"
+          ]
+        }
+      ]
+    }
+  ],
+  "l3_router_peer": [
+    {
+      "session_id": "dc07:10.39.224.35:loopback0:172.20.192.14",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.192.17",
+      "local_if": "loopback0",
+      "peer_addr": "172.20.192.14",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 65107,
+        "next_hop_self": true,
+        "update_source": "loopback0",
+        "timers": "1 3"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:loopback0:172.20.192.16",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.192.17",
+      "local_if": "loopback0",
+      "peer_addr": "172.20.192.16",
+      "proto": "ibgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 65107,
+        "next_hop_self": true,
+        "update_source": "loopback0"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/1:172.20.200.121",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.122",
+      "local_if": "Ethernet1/1",
+      "peer_addr": "172.20.200.121",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200070104,
+        "bfd": true
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/11:172.20.200.146",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.145",
+      "local_if": "Ethernet1/11",
+      "peer_addr": "172.20.200.146",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200070011,
+        "bfd": true
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/12:172.20.200.154",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.153",
+      "local_if": "Ethernet1/12",
+      "peer_addr": "172.20.200.154",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200070011,
+        "bfd": true
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/34:172.20.200.198",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.197",
+      "local_if": "Ethernet1/34",
+      "peer_addr": "172.20.200.198",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4201020000,
+        "bfd": true,
+        "next_hop_self": true,
+        "policy_in": "rp_hz_to_dc07_in",
+        "update_source": "Ethernet1/34"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/4:172.28.1.198",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.28.1.197",
+      "local_if": "Ethernet1/4",
+      "peer_addr": "172.28.1.198",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200050000,
+        "bfd": true,
+        "policy_in": "rp_dc07_to_dc05_in"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/5:172.28.2.30",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.28.2.29",
+      "local_if": "Ethernet1/5",
+      "peer_addr": "172.28.2.30",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200090000,
+        "bfd": true,
+        "policy_in": "rp_dc07_to_dc09_in"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/6:172.28.2.54",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.28.2.53",
+      "local_if": "Ethernet1/6",
+      "peer_addr": "172.28.2.54",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200090000,
+        "bfd": true,
+        "policy_in": "rp_dc07_to_dc09_in"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/7:172.28.2.130",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.28.2.129",
+      "local_if": "Ethernet1/7",
+      "peer_addr": "172.28.2.130",
+      "proto": "ebgp",
+      "admin_down": 0,
+      "attrs": {
+        "local_asn": 65107,
+        "remote_asn": 4200050000,
+        "bfd": true,
+        "policy_in": "rp_dc07_to_dc05_in"
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:port-channel4000:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.114",
+      "local_if": "port-channel4000",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.112/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 5
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/1:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.122",
+      "local_if": "Ethernet1/1",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.120/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 5
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/2:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.134",
+      "local_if": "Ethernet1/2",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.132/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 5
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/3:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.138",
+      "local_if": "Ethernet1/3",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.136/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 5
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/11:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.145",
+      "local_if": "Ethernet1/11",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.144/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 100
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/12:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.153",
+      "local_if": "Ethernet1/12",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.152/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 100
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:Ethernet1/33:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.200.94",
+      "local_if": "Ethernet1/33",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.200.92/30",
+      "attrs": {
+        "area": "0.0.0.0",
+        "cost": 30
+      },
+      "src_log_id": 3030
+    },
+    {
+      "session_id": "dc07:10.39.224.35:loopback0:ospf",
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "local_ip": "172.20.192.17",
+      "local_if": "loopback0",
+      "proto": "ospf",
+      "admin_down": 0,
+      "net_addr": "172.20.192.17/32",
+      "attrs": {
+        "area": "0.0.0.0"
+      },
+      "src_log_id": 3030
+    }
+  ],
+  "l3_policy": [
+    {
+      "policy_name": "rp_dc07_bgp_to_ospf",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 1,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_dc07_bgp_to_ospf"
+        ],
+        "unsupported": [
+          "set metric-type type-1"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_dc07_to_dc05_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_dc07_to_dc05_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_dc07_to_dc09_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_default"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_dc07_to_dc09_in",
+      "seq": 20,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_global"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_hz_to_dc07_in",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_hz_corp_xl"
+        ],
+        "set_weight": 32769
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    },
+    {
+      "policy_name": "rp_ospf_to_bgp",
+      "seq": 10,
+      "action": "permit",
+      "unresolved": 0,
+      "attrs": {
+        "match_prefix_list": [
+          "pl_hz_corp_xl"
+        ]
+      },
+      "ip": "10.39.224.35",
+      "sysname": "bbs2_dc07_m01",
+      "src_log_id": 3030
+    }
+  ]
+}
