@@ -327,6 +327,19 @@ def _is_peer_key(key):
     return ":peer:" in key
 
 
+def _normalize_area(area):
+    """OSPF area 归一化：不同厂商输出 0 / 0.0.0.0 / 0.0.0.1，统一成整数字符串再配对"""
+    if area is None:
+        return None
+    text = str(area).strip()
+    try:
+        if "." in text:
+            return str(int(ipaddress.IPv4Address(text)))
+        return str(int(text))
+    except ValueError:
+        return text
+
+
 def _order_pair(a, b):
     """外部节点固定放在 b 端；其余按字典序，保证同一条边只出现一次"""
     a_peer, b_peer = _is_peer_key(a), _is_peer_key(b)
@@ -622,7 +635,7 @@ def _build_graph(facts, merged, cfg):
         net_addr = row.get("net_addr")
         if not fact or not net_addr:
             continue
-        area = (row.get("attrs") or {}).get("area")
+        area = _normalize_area((row.get("attrs") or {}).get("area"))
         net_key = (net_addr, area)
         dedupe = (row.get("ip"), row.get("local_if"), net_key)
         if dedupe in seen:
