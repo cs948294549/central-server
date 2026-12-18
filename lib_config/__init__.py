@@ -11,6 +11,7 @@ __version__ = "0.1.0"
 
 # 自动导入所有解析器和编码器，触发注册
 from lib_config.parsers import parser_cisco  # noqa
+from lib_config.parsers import parser_ios  # noqa
 from lib_config.parsers import parser_h3c  # noqa
 from lib_config.parsers import parser_huawei  # noqa
 

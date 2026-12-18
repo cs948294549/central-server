@@ -25,19 +25,12 @@ scripts/db_l3_router.sql），通过 get_router_data() 读取。
 import ipaddress
 import logging
 import re
-import sys
-import time
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
-
-_project_root = Path(__file__).resolve().parent.parent
-if str(_project_root) not in sys.path:
-    sys.path.insert(0, str(_project_root))
-
 from tables.CollectDB import CollectDB
 from tables.L3RouterDB import L3RouterDB
 from function_collector.func_config import get_latest_config_by_ip
 from lib_config import get_parser
+import time
+
 
 logger = logging.getLogger(__name__)
 
@@ -51,12 +44,6 @@ TABLES = [
     "l3_router_peer",
     "l3_policy",
 ]
-
-TASK_CONFIG = {
-    "enabled": True,
-    "max_workers": 10,
-    "timeout": 120,
-}
 
 
 def _derive_domain(sysname):
@@ -253,7 +240,7 @@ def _build_l3_router_peer(device_ctx, bgp, ospf, domain, sysname, interfaces):
                 if nei.get(key):
                     attrs[key] = True
             for key in ("policy_in", "policy_out", "update_source",
-                        "timers", "local_as", "ebgp_multihop"):
+                        "timers", "local_as", "ebgp_multihop", "afi", "afi_list"):
                 if nei.get(key) is not None:
                     attrs[key] = nei[key]
             if nei.get("description"):
@@ -466,95 +453,3 @@ def get_router_data(ip=None):
             empty[table] = []
         return empty
     return result
-
-
-def get_device_list(filter_ips=None):
-    """全量设备列表（非屏蔽），可按 IP 过滤；缺失的 IP 打告警"""
-    try:
-        devices = CollectDB().get_device_list()
-    except Exception as err:
-        logger.error("获取设备列表失败: %s", err)
-        return []
-
-    if not filter_ips:
-        return devices
-
-    by_ip = {d.get("ip"): d for d in devices}
-    selected = []
-    for ip in filter_ips:
-        if ip in by_ip:
-            selected.append(by_ip[ip])
-        else:
-            logger.warning("设备 %s 不在设备列表中，跳过", ip)
-    return selected
-
-
-def collect_device_router(device):
-    """线程池任务包装：统一返回 {ip, sysname, status, message, data}"""
-    ip = device.get("ip")
-    result = collect_and_update_router(ip)
-    return {
-        "ip": ip,
-        "sysname": device.get("sysname") or "",
-        "status": "success" if result["success"] else "failed",
-        "message": result["message"],
-        "data": result.get("data"),
-    }
-
-
-def run(filter_ips=None):
-    """并发采集 BGP / OSPF / route-policy，结果写入数据库"""
-    if not TASK_CONFIG["enabled"]:
-        logger.warning("l3 router 采集任务已禁用")
-        return {"total": 0, "success": 0, "failed": 0, "details": []}
-
-    devices = get_device_list(filter_ips)
-    if not devices:
-        logger.warning("没有可采集的设备")
-        return {"total": 0, "success": 0, "failed": 0, "details": []}
-
-    logger.info("开始采集 L3 路由信息，共 %d 台设备", len(devices))
-    start = time.time()
-    details = []
-
-    with ThreadPoolExecutor(max_workers=TASK_CONFIG["max_workers"]) as executor:
-        futures = {executor.submit(collect_device_router, d): d for d in devices}
-        for future in as_completed(futures):
-            device = futures[future]
-            try:
-                item = future.result(timeout=TASK_CONFIG["timeout"])
-            except Exception as err:
-                item = {
-                    "ip": device.get("ip"),
-                    "sysname": device.get("sysname") or "",
-                    "status": "failed",
-                    "message": "采集超时或异常: {}".format(err),
-                    "data": None,
-                }
-            details.append(item)
-            if item["status"] == "success":
-                logger.info("[%s] %s %s", item["ip"], item["status"], item["data"]["counts"])
-            else:
-                logger.error("[%s] %s %s", item["ip"], item["status"], item["message"])
-
-    success = sum(1 for d in details if d["status"] == "success")
-    failed = len(details) - success
-    logger.info(
-        "L3 路由采集结束：总计 %d，成功 %d，失败 %d，耗时 %.1fs",
-        len(details), success, failed, time.time() - start,
-    )
-    return {
-        "total": len(details),
-        "success": success,
-        "failed": failed,
-        "details": details,
-    }
-
-
-if __name__ == "__main__":
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
-    )
-    run()
-    # run(filter_ips=["172.21.32.3"])

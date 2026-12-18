@@ -29,10 +29,13 @@ IGNORED_ACL_PREFIXES = ('copp',)
 
 
 @register_parser('cisco_nx')
-@register_parser('cisco_ios')
 @register_parser('cisco_xr')
 class CiscoParser(BaseParser):
-    """Cisco 设备配置解析器（支持 NX-OS、IOS、IOS-XR）"""
+    """Cisco 设备配置解析器（NX-OS / IOS-XR）
+
+    IOS 单独由 parser_ios.py 处理（BGP 写法差异较大：
+    network x mask y、address-family 下 neighbor activate 等）。
+    """
 
     def __init__(self, vendor: str, raw_cfg: str):
         super().__init__(vendor, raw_cfg)
@@ -614,17 +617,15 @@ class CiscoParser(BaseParser):
         网段与 redistribute、每个 neighbor 的 remote-as / update-source /
         策略 / timers / shutdown。local_ip、对端节点、会话去重都在组装阶段完成。
 
-        NX-OS 与 IOS 两种写法都支持:
-        NX-OS（neighbor 块 + 子命令）
+        仅支持 NX-OS 写法（neighbor 块 + 子命令）:
             router bgp 4200090000
               neighbor 172.28.2.25
                 remote-as 65107
                 address-family ipv4 unicast
                   route-map rp_dc09_to_dc07_in in
-        IOS（neighbor 一行一条）
-            router bgp 4200090107
-              neighbor 172.21.8.57 remote-as 4200090104
-              neighbor 172.21.8.57 route-map xxx in
+
+        IOS 写法（neighbor 一行一条 / network x mask y / AF 下 activate）
+        由 parser_ios.py 处理。
 
         返回值每个 router bgp 进程一项；未配置的键不写入（缺键即未知）。
 
@@ -715,7 +716,7 @@ class CiscoParser(BaseParser):
                         walk(child['child'], nei)
                         continue
 
-                    # neighbor 单行属性（IOS）: neighbor <ip> <attr>
+                    # neighbor 单行属性（IOS 风格）: neighbor <ip> <attr>
                     m = re.match(r'^neighbor\s+(?P<addr>[\d.]+)\s+(?P<rest>.+)$', content, re.IGNORECASE)
                     if m:
                         nei = ensure_neighbor(process['neighbors'], m.group('addr'))
