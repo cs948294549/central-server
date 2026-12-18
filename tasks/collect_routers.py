@@ -226,4 +226,4 @@ if __name__ == "__main__":
     # run()
 
     # 示例2：采集指定设备
-    run(filter_ips=["10.39.224.23"])
+    run(filter_ips=["10.26.252.14"])

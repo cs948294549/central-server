@@ -40,6 +40,13 @@ tasks:
     schedule: "30 23 * * *"  # 紧随前缀列表采集之后
     description: "更新ACL记录"
     enabled: true
+  - id: collect_routers
+    type: cron
+    module: tasks.collect_routers
+    function: run
+    schedule: "0 1 * * *"  # 每天凌晨1点执行，配置备份完成后
+    description: "采集 BGP / OSPF / route-policy，更新 L3 路由三张表"
+    enabled: true
   # 网段登记请求：采集网关与 IPAM 比对
   - id: sync_net_requests
     type: cron
