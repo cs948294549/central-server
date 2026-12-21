@@ -50,6 +50,13 @@ class Config:
     collect_enable = True
     collect_kafka_topic = "collect_data"
 
+    # Agent 管理平台配置
+    # 调度线程 + 工作线程池，负责把 todo 派发给各 Agent 容器
+    # 设计文档见 projects/claude_agent/docs/AGENT_SCHEDULING.md
+    agent_enable = True
+    # 全局并发上限：同时在跑的 todo 数。各角色的上限在 agent_endpoints 表里单独配
+    agent_max_concurrent = 10
+
     # Syslog服务器配置
     # 旧管线已废弃，syslog 采集/解析/告警由 switchlog 独立进程负责
     syslog_enable = False

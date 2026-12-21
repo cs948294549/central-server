@@ -68,7 +68,13 @@ def chat(endpoint, message, trace_id, session_id=None, auth_token=None,
     }
 
     try:
-        resp = requests.post(url, json=body, headers=headers, stream=True, timeout=timeout)
+        # timeout=(connect, read)：连接超时 30 秒，read 设 None 表示无限等待。
+        # SSE 流式读取期间 Claude CLI 加载 MCP / 执行工具时可能长时间无输出，
+        # 不能在 socket 层设 read 超时，否则无输出就会被误断。
+        # 整轮超时由调度器看门狗负责（dispatcher 层的 timeout 参数只用于 requests
+        # 连接阶段，真正的执行超时靠看门狗断连触发 killSession）。
+        resp = requests.post(url, json=body, headers=headers, stream=True,
+                             timeout=(30, None))
     except requests.Timeout:
         result["error"] = f"连接容器超时（{timeout}秒）"
         return result
