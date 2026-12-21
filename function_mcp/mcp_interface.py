@@ -117,7 +117,7 @@ MCP_TOOLS_prompt = [
     },
     {
         "name": "query_zabbix_port_traffic",
-        "description": "查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数，字节级更准，适合和 esflow 明细流对账）。按方向返回 峰值/均值/折算总字节数，以及 Top N 峰值采样点。默认查最近 60 分钟；需要查指定时间段时传 start_time / end_time（北京时间）。port_id 与 item_key 二选一：port_id 是 Zabbix 监控项 net.if.in[<port_id>] 里的接口索引，可先用 get_ex_portinfo 查设备端口表；item_key 用于查询设备上任一单个监控项（如自定义主机 dc07-95th-quota 的 current_bps.eth1_47），按 key 精确匹配，返回单序列的峰值/均值/Top N 点。",
+        "description": "查询设备端口或指定监控项在时间段的 Zabbix 流量数据，返回峰值/均值/Top N 采样点；port_id（接口流量）与 item_key（任意单监控项）二选一，raw=true 时额外返回全部原始采样点。",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -127,7 +127,8 @@ MCP_TOOLS_prompt = [
                 "last_minutes": {"type": "integer", "description": "查询最近 N 分钟，默认 60；传了 start_time 时忽略"},
                 "start_time": {"type": "string", "description": "起始时间，北京时间，格式如 2026-12-09 04:00 或 2026-12-09T04:00:00"},
                 "end_time": {"type": "string", "description": "结束时间，北京时间，格式同 start_time；不传默认当前时刻"},
-                "top_n": {"type": "integer", "description": "返回前 N 个峰值采样点，默认 10"}
+                "top_n": {"type": "integer", "description": "返回前 N 个峰值采样点，默认 10"},
+                "raw": {"type": "boolean", "description": "为 true 时额外返回全部原始采样点（points 列表），默认 false"}
             },
             "required": ["host"]
         }

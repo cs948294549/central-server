@@ -39,6 +39,14 @@ def to_local(ts):
     return datetime.fromtimestamp(ts, SHANGHAI).strftime("%Y-%m-%d %H:%M:%S")
 
 
+def format_points(points):
+    """原始采样点 -> 可展示列表（时间、值、history/trend）。"""
+    return [
+        {"time": to_local(p["clock"]), "value": round(p["value"], 1), "type": p.get("type")}
+        for p in points
+    ]
+
+
 def summarize(points, top_n):
     """把采样点裁成汇总信息：峰值、均值、Top N 峰值点。"""
     if not points:
@@ -100,7 +108,7 @@ def _resolve_window(last_minutes, start_time, end_time):
 
 
 def query_zabbix_port_traffic(host, port_id=None, item_key=None, last_minutes=None,
-                              start_time=None, end_time=None, top_n=None):
+                              start_time=None, end_time=None, top_n=None, raw=False):
     """
     查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数）；
     或者传 item_key 查询该设备上的任意单个监控项（如自定义监控项 current_bps.eth1_47）。
@@ -112,6 +120,7 @@ def query_zabbix_port_traffic(host, port_id=None, item_key=None, last_minutes=No
     :param start_time: 起始时间，北京时间，如 2026-12-09 04:00
     :param end_time: 结束时间，北京时间，格式同 start_time；不传默认当前
     :param top_n: 返回前 N 个峰值点，默认 10
+    :param raw: 为 True 时额外返回该时间段内全部原始采样点（points 字段），默认 False 只返回摘要
     :return: JSON 文本
     """
     try:
@@ -130,22 +139,24 @@ def query_zabbix_port_traffic(host, port_id=None, item_key=None, last_minutes=No
         ts_from, ts_till = _resolve_window(last_minutes, start_time, end_time)
 
         if has_item:
-            raw = query_item(host=host, item_key=item_key,
-                             start_time=ts_from, end_time=ts_till)
-            series = summarize_item(raw["points"], top_n)
-            series["itemid"] = raw["itemid"]
+            raw_resp = query_item(host=host, item_key=item_key,
+                                  start_time=ts_from, end_time=ts_till)
+            series = summarize_item(raw_resp["points"], top_n)
+            series["itemid"] = raw_resp["itemid"]
+            if raw:
+                series["points"] = format_points(raw_resp["points"])
             data = {
-                "host": raw["host"],
-                "item_key": raw["item_key"],
-                "start_time": to_local(raw["start_time"]),
-                "end_time": to_local(raw["end_time"]),
-                "window_minutes": round((raw["end_time"] - raw["start_time"]) / 60, 1),
+                "host": raw_resp["host"],
+                "item_key": raw_resp["item_key"],
+                "start_time": to_local(raw_resp["start_time"]),
+                "end_time": to_local(raw_resp["end_time"]),
+                "window_minutes": round((raw_resp["end_time"] - raw_resp["start_time"]) / 60, 1),
                 "series": series,
             }
             return json.dumps({"code": 0, "msg": "查询成功", "data": data}, ensure_ascii=False)
 
-        raw = query_port_traffic(host=host, port_id=port_id,
-                                 start_time=ts_from, end_time=ts_till)
+        raw_resp = query_port_traffic(host=host, port_id=port_id,
+                                      start_time=ts_from, end_time=ts_till)
     except ValueError as e:
         return json.dumps({"code": -1, "msg": str(e), "data": None}, ensure_ascii=False)
     except Exception as e:
@@ -153,22 +164,24 @@ def query_zabbix_port_traffic(host, port_id=None, item_key=None, last_minutes=No
                            "data": None}, ensure_ascii=False)
 
     data = {
-        "host": raw["host"],
-        "port_id": raw["port_id"],
-        "start_time": to_local(raw["start_time"]),
-        "end_time": to_local(raw["end_time"]),
-        "window_minutes": round((raw["end_time"] - raw["start_time"]) / 60, 1),
+        "host": raw_resp["host"],
+        "port_id": raw_resp["port_id"],
+        "start_time": to_local(raw_resp["start_time"]),
+        "end_time": to_local(raw_resp["end_time"]),
+        "window_minutes": round((raw_resp["end_time"] - raw_resp["start_time"]) / 60, 1),
     }
     for direction in ("in", "out"):
-        block = raw["net_if_{}".format(direction)]
+        block = raw_resp["net_if_{}".format(direction)]
         summary = summarize(block["points"], top_n)
         summary["itemid"] = block["itemid"]
         # 用均值折算整个时间段的字节数，便于和 esflow 的字节数对照
-        summary["total_bytes_est"] = int(summary["avg_bps"] * (raw["end_time"] - raw["start_time"]) / 8)
+        summary["total_bytes_est"] = int(summary["avg_bps"] * (raw_resp["end_time"] - raw_resp["start_time"]) / 8)
+        if raw:
+            summary["points"] = format_points(block["points"])
         data["net_if_{}".format(direction)] = summary
 
     return json.dumps({"code": 0, "msg": "查询成功", "data": data}, ensure_ascii=False)
 
 if __name__ == '__main__':
-    print(query_zabbix_port_traffic(host="rsw1_mdu1_prod_dc07_m01", port_id="369098752"))
+    # print(query_zabbix_port_traffic(host="rsw1_mdu1_prod_dc07_m01", port_id="369098752"))
     print(query_zabbix_port_traffic(host="dc07-95th-quota", item_key="current_bps.eth1_47"))
