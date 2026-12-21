@@ -140,9 +140,8 @@ def execute_device_command(dev_id, username):
             output_data = result.get('data', {})
             output_str = '\n'.join([f"{cmd}:\n{output}" for cmd, output in output_data.items()])
 
-            # 检查命令输出中是否包含错误关键字
-            error_keywords = ['failed', 'error', 'invalid', '% ', '^']
-            has_error = any(keyword in output_str.lower() for keyword in error_keywords)
+            # 只检查 failed 标记，执行失败靠返回状态确定
+            has_error = 'failed' in output_str.lower()
 
             if has_error:
                 update_data = {
@@ -229,9 +228,8 @@ def rollback_device_command(dev_id, username):
             output_data = result.get('data', {})
             output_str = '\n'.join([f"{cmd}:\n{output}" for cmd, output in output_data.items()])
 
-            # 检查命令输出中是否包含错误关键字
-            error_keywords = ['failed', 'error', 'invalid', '% ', '^']
-            has_error = any(keyword in output_str.lower() for keyword in error_keywords)
+            # 只检查 failed 标记，执行失败靠返回状态确定
+            has_error = 'failed' in output_str.lower()
 
             if has_error:
                 update_data = {

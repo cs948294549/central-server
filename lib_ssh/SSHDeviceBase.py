@@ -219,8 +219,10 @@ class SSHDeviceBase(ABC):
         Returns:
             bool: True 表示命令失败
         """
+        # 清理控制字符后再检查，避免进度条等特殊字符误匹配
+        cleaned = _remove_control_characters(output)
         for error_prompt in self.error_prompts:
-            if error_prompt in output:
+            if error_prompt in cleaned:
                 return True
         return False
 
