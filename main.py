@@ -111,6 +111,18 @@ def main():
         except Exception as e:
             logger.error(f"✗ 数据采集服务启动失败: {str(e)}")
 
+    # 启动 Agent 管理平台调度器
+    agent_scheduler = None
+    if getattr(Config, "agent_enable", False):
+        try:
+            from function_agent.func_scheduler import scheduler as agent_scheduler
+            agent_scheduler.max_concurrent = getattr(Config, "agent_max_concurrent", 10)
+            agent_scheduler.start()
+            logger.info("✓ Agent 调度器已启动")
+        except Exception as e:
+            agent_scheduler = None
+            logger.error(f"✗ Agent 调度器启动失败: {str(e)}")
+
     # 创建Flask应用
     app = create_app()
 
@@ -166,6 +178,11 @@ def main():
         if collect_service:
             collect_service.stop()
             logger.info("✓ 数据采集服务已停止")
+
+        # 停止 Agent 调度器
+        if agent_scheduler:
+            agent_scheduler.stop()
+            logger.info("✓ Agent 调度器已停止")
 
         # 关闭调度器（未启动时 shutdown 会抛 SchedulerNotRunningError）
         if scheduler.running:

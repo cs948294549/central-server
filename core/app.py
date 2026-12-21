@@ -139,6 +139,9 @@ def create_app():
             '/mcp',
             '/mcp/tools',
             '/mcp/health',
+            '/agent/mcp',        # Agent 平台 MCP 端点，走容器专用的 Bearer key:secret
+            '/agent/mcp/tools',
+            '/agent/tasks/events',  # SSE 事件流，EventSource 带不了请求头，在路由内单独校验 query token
         ]
 
         # 获取请求路径
