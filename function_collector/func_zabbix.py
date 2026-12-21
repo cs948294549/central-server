@@ -173,13 +173,52 @@ def query_port_traffic(host, port_id, start_time=None, end_time=None):
 
     return respond
 
+
+def query_item(host, item_key, start_time=None, end_time=None):
+    """
+    查询设备上某个监控项在指定时间段的历史数据（不限于 net.if.* 自定义监控项）
+
+    Args:
+        host: 设备名
+        item_key: 监控项 key（Zabbix item.get 的 key_ 精确值），如 current_bps.eth1_47
+        start_time: 开始时间戳（秒），默认结束时间往前 1 小时
+        end_time: 结束时间戳（秒），默认当前
+
+    Returns:
+        dict: 含 itemid 和 points（[{"clock", "value", "type"}]）
+    """
+    if not host:
+        raise ValueError("缺失参数 host（设备名）")
+    if item_key in (None, ""):
+        raise ValueError("缺失参数 item_key（监控项 key）")
+
+    item_key = str(item_key).strip()
+    now = int(time.time())
+    time_till = min(parse_timestamp(end_time, "end_time") or now, now)
+    time_from = parse_timestamp(start_time, "start_time") or (time_till - DEFAULT_RANGE)
+    if time_from >= time_till:
+        raise ValueError("start_time 必须早于 end_time")
+
+    hostid = get_hostid(host)
+    item = get_item(hostid, item_key)
+    points = get_points(item, time_from, time_till)
+    return {
+        "host": host,
+        "item_key": item_key,
+        "start_time": time_from,
+        "end_time": time_till,
+        "itemid": item["itemid"],
+        "points": points,
+    }
+
+
 if __name__ == '__main__':
     import json
     dat = {
-        "host": "pcs1_dc07_m01.vdian.net",  # 设备名，必填
-        "port_id": "436207616",  # Zabbix 监控项里的接口索引，必填
+        "host": "dc07-95th-quota",  # 设备名，必填
+        "item_key": "current_bps.eth1_47",  # 监控项 key，必填
         "start_time": 1794195800,  # 开始时间戳（秒），默认结束时间往前 1 小时
         "end_time": 1794199400  # 结束时间戳（秒），默认当前
     }
-    ad = query_port_traffic(host=dat["host"], port_id=dat["port_id"], start_time=dat["start_time"], end_time=dat["end_time"])
+    ad = query_item(host=dat["host"], item_key=dat["item_key"], start_time=dat["start_time"], end_time=dat["end_time"])
     print(json.dumps(ad, indent=4))

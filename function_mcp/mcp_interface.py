@@ -117,18 +117,19 @@ MCP_TOOLS_prompt = [
     },
     {
         "name": "query_zabbix_port_traffic",
-        "description": "查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数，字节级更准，适合和 esflow 明细流对账）。按方向返回 峰值/均值/折算总字节数，以及 Top N 峰值采样点。默认查最近 60 分钟；需要查指定时间段时传 start_time / end_time（北京时间）。port_id 是 Zabbix 监控项 net.if.in[<port_id>] 里的接口索引，不是 ifIndex，可先用 get_zabbix_host 查设备挂载的监控项。",
+        "description": "查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数，字节级更准，适合和 esflow 明细流对账）。按方向返回 峰值/均值/折算总字节数，以及 Top N 峰值采样点。默认查最近 60 分钟；需要查指定时间段时传 start_time / end_time（北京时间）。port_id 与 item_key 二选一：port_id 是 Zabbix 监控项 net.if.in[<port_id>] 里的接口索引，可先用 get_ex_portinfo 查设备端口表；item_key 用于查询设备上任一单个监控项（如自定义主机 dc07-95th-quota 的 current_bps.eth1_47），按 key 精确匹配，返回单序列的峰值/均值/Top N 点。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "host": {"type": "string", "description": "设备名（Zabbix 中的 host），如 pcs1_dc07_m01"},
-                "port_id": {"type": "string", "description": "接口索引，如 436231168（net.if.in[436231168] 里的编号）"},
+                "host": {"type": "string", "description": "设备名（Zabbix 中的 host），如 pcs1_dc07_m01、dc07-95th-quota"},
+                "port_id": {"type": "string", "description": "接口索引，如 436231168（net.if.in[436231168] 里的编号），与 item_key 二选一"},
+                "item_key": {"type": "string", "description": "监控项 key（Zabbix item 的 key_ 精确值），如 current_bps.eth1_47，与 port_id 二选一"},
                 "last_minutes": {"type": "integer", "description": "查询最近 N 分钟，默认 60；传了 start_time 时忽略"},
                 "start_time": {"type": "string", "description": "起始时间，北京时间，格式如 2026-12-09 04:00 或 2026-12-09T04:00:00"},
                 "end_time": {"type": "string", "description": "结束时间，北京时间，格式同 start_time；不传默认当前时刻"},
-                "top_n": {"type": "integer", "description": "每个方向返回前 N 个峰值采样点，默认 10"}
+                "top_n": {"type": "integer", "description": "返回前 N 个峰值采样点，默认 10"}
             },
-            "required": ["host", "port_id"]
+            "required": ["host"]
         }
     },
     {

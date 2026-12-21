@@ -10,7 +10,7 @@ MCP 封装：Zabbix 端口 in/out 流量查询。
 import json
 from datetime import datetime, timedelta, timezone
 
-from function_collector.func_zabbix import query_port_traffic
+from function_collector.func_zabbix import query_port_traffic, query_item
 
 SHANGHAI = timezone(timedelta(hours=8))
 
@@ -63,36 +63,86 @@ def summarize(points, top_n):
     }
 
 
-def query_zabbix_port_traffic(host, port_id, last_minutes=None,
+def summarize_item(points, top_n):
+    """单监控项采样点汇总：峰值、均值、Top N 峰值点（值单位以监控项为准）。"""
+    if not points:
+        return {"count": 0, "max": 0, "avg": 0, "max_time": None, "top": []}
+    values = [p["value"] for p in points]
+    peak = max(points, key=lambda p: p["value"])
+    top = sorted(points, key=lambda p: p["value"], reverse=True)[:top_n]
+    return {
+        "count": len(points),
+        "max": round(max(values), 1),
+        "avg": round(sum(values) / len(values), 1),
+        "max_time": to_local(peak["clock"]),
+        "top": [
+            {
+                "time": to_local(p["clock"]),
+                "value": round(p["value"], 1),
+                "type": p.get("type"),
+            }
+            for p in top
+        ],
+    }
+
+
+def _resolve_window(last_minutes, start_time, end_time):
+    """解析查询时间窗，返回 (ts_from, ts_till)。"""
+    ts_from = local_ts(start_time, "start_time")
+    ts_till = local_ts(end_time, "end_time")
+    if ts_from is None:
+        minutes = last_minutes or DEFAULT_LAST_MINUTES
+        ts_till = ts_till or int(datetime.now(timezone.utc).timestamp())
+        ts_from = ts_till - minutes * 60
+    elif ts_till is None:
+        ts_till = int(datetime.now(timezone.utc).timestamp())
+    return ts_from, ts_till
+
+
+def query_zabbix_port_traffic(host, port_id=None, item_key=None, last_minutes=None,
                               start_time=None, end_time=None, top_n=None):
     """
-    查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数）。
+    查询某台设备某个端口在指定时间段的 in/out 流量（数据来自 Zabbix SNMP 计数）；
+    或者传 item_key 查询该设备上的任意单个监控项（如自定义监控项 current_bps.eth1_47）。
 
     :param host: 设备名（Zabbix 中的 host），可通过 search_device_list 或 get_zabbix_host 确认
-    :param port_id: 接口索引，如 436231168（Zabbix 监控项 net.if.in[<port_id>] 里的编号）
+    :param port_id: 接口索引，如 436231168（Zabbix 监控项 net.if.in[<port_id>] 里的编号），与 item_key 二选一
+    :param item_key: 监控项 key，如 current_bps.eth1_47，按 key 精确匹配，与 port_id 二选一
     :param last_minutes: 查最近 N 分钟，默认 60；传了 start_time 时忽略
     :param start_time: 起始时间，北京时间，如 2026-12-09 04:00
     :param end_time: 结束时间，北京时间，格式同 start_time；不传默认当前
-    :param top_n: 每个方向返回前 N 个峰值点，默认 10
+    :param top_n: 返回前 N 个峰值点，默认 10
     :return: JSON 文本
     """
     try:
         if not host:
             raise ValueError("缺失参数 host（设备名）")
-        if port_id in (None, ""):
-            raise ValueError("缺失参数 port_id（接口索引）")
+        has_port = port_id not in (None, "")
+        has_item = item_key not in (None, "")
+        if has_port and has_item:
+            raise ValueError("port_id 和 item_key 只能传一个")
+        if not has_port and not has_item:
+            raise ValueError("缺失参数 port_id（接口索引）或 item_key（监控项 key）")
 
         if top_n is None:
             top_n = DEFAULT_TOP_N
 
-        ts_from = local_ts(start_time, "start_time")
-        ts_till = local_ts(end_time, "end_time")
-        if ts_from is None:
-            minutes = last_minutes or DEFAULT_LAST_MINUTES
-            ts_till = ts_till or int(datetime.now(timezone.utc).timestamp())
-            ts_from = ts_till - minutes * 60
-        elif ts_till is None:
-            ts_till = int(datetime.now(timezone.utc).timestamp())
+        ts_from, ts_till = _resolve_window(last_minutes, start_time, end_time)
+
+        if has_item:
+            raw = query_item(host=host, item_key=item_key,
+                             start_time=ts_from, end_time=ts_till)
+            series = summarize_item(raw["points"], top_n)
+            series["itemid"] = raw["itemid"]
+            data = {
+                "host": raw["host"],
+                "item_key": raw["item_key"],
+                "start_time": to_local(raw["start_time"]),
+                "end_time": to_local(raw["end_time"]),
+                "window_minutes": round((raw["end_time"] - raw["start_time"]) / 60, 1),
+                "series": series,
+            }
+            return json.dumps({"code": 0, "msg": "查询成功", "data": data}, ensure_ascii=False)
 
         raw = query_port_traffic(host=host, port_id=port_id,
                                  start_time=ts_from, end_time=ts_till)
@@ -121,3 +171,4 @@ def query_zabbix_port_traffic(host, port_id, last_minutes=None,
 
 if __name__ == '__main__':
     print(query_zabbix_port_traffic(host="rsw1_mdu1_prod_dc07_m01", port_id="369098752"))
+    print(query_zabbix_port_traffic(host="dc07-95th-quota", item_key="current_bps.eth1_47"))
