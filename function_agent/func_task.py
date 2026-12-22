@@ -292,9 +292,39 @@ def request_input(task_id, teamleader_session_id, question):
     return {"status": "waiting_input", "question": question}
 
 
+def send_user_message_async(task_id, message, created_by=None):
+    """
+    用户中途追加消息给 TeamLeader（异步版本）
+
+    前置校验后立即返回，唤醒 TeamLeader 在后台线程执行，
+    TeamLeader 的回复通过 SSE leader_message 事件推送到前端。
+    """
+    import threading
+
+    db = AgentDB()
+    task = db.get_task(task_id)
+    if not task:
+        raise ValueError(f"任务 {task_id} 不存在")
+    if task["status"] in (TASK_DONE, TASK_FAILED):
+        raise ValueError(f"任务已结束（{task['status']}），无法追加消息")
+    if not task.get("teamleader_session_id"):
+        raise ValueError("TeamLeader 会话尚未就绪，请稍后再试")
+
+    def _wake():
+        try:
+            send_user_message(task_id, message, created_by)
+            from function_agent.func_scheduler import scheduler
+            scheduler.submit(task_id)
+        except Exception as e:
+            logger.error(f"异步唤醒 TeamLeader 失败 task={task_id}: {str(e)}", exc_info=True)
+
+    threading.Thread(target=_wake, name=f"wake-{task_id[:8]}", daemon=True).start()
+    return {"status": "queued", "message": "消息已投递，TeamLeader 回复将通过事件流推送"}
+
+
 def send_user_message(task_id, message, created_by=None):
     """
-    用户中途追加消息给 TeamLeader
+    用户中途追加消息给 TeamLeader（同步，供内部调用）
 
     对话对象是 TeamLeader 不是 member —— 用户该对话的是「项目经理」。
     想让某个成员做什么，由 TeamLeader 翻译成 todo。

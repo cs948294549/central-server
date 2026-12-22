@@ -336,8 +336,7 @@ def task_message():
     """
     中途追加消息给 TeamLeader
 
-    对话对象是 TeamLeader 不是 member —— 用户该对话的是「项目经理」。
-    注意：已派发的 todo 停不下来，TeamLeader 只能把它标 cancel 阻止后续动作。
+    立即返回，唤醒 TeamLeader 在后台线程执行，回复通过 SSE leader_message 事件推送。
     """
     try:
         data = request.get_json()
@@ -348,8 +347,7 @@ def task_message():
         if not message:
             return APIResponse.param_error(message="message 不能为空")
 
-        result = func_task.send_user_message(data["task_id"], message, _current_user())
-        scheduler.submit(data["task_id"])
+        result = func_task.send_user_message_async(data["task_id"], message, _current_user())
         return APIResponse.success(data=result)
     except ValueError as e:
         return APIResponse.param_error(message=str(e))
