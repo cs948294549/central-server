@@ -9,16 +9,20 @@ TeamLeader 拿到结果后可能继续提交新 todo，任务真正结束要它�
 平台据此才收尾、回收 session。
 """
 import logging
+import time
 import uuid
 
 from tables.AgentDB import AgentDB
 from function_agent import func_agent_client, func_member, func_todo
-from function_agent.func_event import event_hub, EV_TASK_CREATED, EV_TASK_DONE, EV_LEADER_MESSAGE
+from function_agent.func_event import (
+    event_hub, EV_TASK_CREATED, EV_TASK_DONE, EV_LEADER_MESSAGE, EV_INPUT_REQUIRED,
+)
 
 logger = logging.getLogger(__name__)
 
 TASK_PENDING = "pending"
 TASK_RUNNING = "running"
+TASK_WAITING_INPUT = "waiting_input"
 TASK_DONE = "done"
 TASK_FAILED = "failed"
 
@@ -29,6 +33,13 @@ WAKE_TODO_FAILED = "todo_failed"
 
 # TeamLeader 单轮对话超时：它要拆解任务、调多次 MCP 工具，给足时间
 TEAMLEADER_TIMEOUT = 1800
+
+# 唤醒 TeamLeader 的重试参数：最多 3 次，失败后间隔 60 秒再试
+WAKE_MAX_RETRIES = 3
+WAKE_RETRY_INTERVAL = 60
+
+# waiting_input 状态的超时（秒）：用户一直没回复就把任务标失败，避免永久挂着
+TASK_WAITING_INPUT_TIMEOUT = 86400
 
 
 def create_task(description, trace_id, created_by=None):
@@ -165,6 +176,9 @@ def wake_teamleader(task_id, event, payload):
     （query_result / all_done / todo_failed），并带上相关数据。
 
     TeamLeader 的回复可能是继续提交新 todo，也可能是调 finish_task 收尾。
+
+    重试策略：最多 3 次（含首次），每次失败等待 WAKE_RETRY_INTERVAL 秒再试。
+    以下情况不重试：任务已结束、会话已回收。
     """
     db = AgentDB()
     task = db.get_task(task_id)
@@ -186,25 +200,90 @@ def wake_teamleader(task_id, event, payload):
     db.add_interaction(task_id, "platform", f"teamleader:{session_id}", "notify",
                        message, trace_id=trace_id)
 
-    result = func_agent_client.chat(
-        endpoint=sess["endpoint"],
-        message=message,
-        trace_id=trace_id,
-        session_id=session_id,
-        auth_token=_endpoint_token(sess["role"]),
-        timeout=TEAMLEADER_TIMEOUT,
-    )
+    for attempt in range(1, WAKE_MAX_RETRIES + 1):
+        # 每次重试前重新拉任务状态，避免任务在等待期间已结束
+        if attempt > 1:
+            task = db.get_task(task_id)
+            if not task or task["status"] in (TASK_DONE, TASK_FAILED):
+                logger.info(f"[{trace_id}] 唤醒重试前任务已结束，取消重试")
+                return None
+            sess = db.get_session(session_id)
+            if not sess or sess.get("closed_at"):
+                logger.warning(f"[{trace_id}] TeamLeader 会话已回收，取消重试")
+                return None
 
+        result = func_agent_client.chat(
+            endpoint=sess["endpoint"],
+            message=message,
+            trace_id=trace_id,
+            session_id=session_id,
+            auth_token=_endpoint_token(sess["role"]),
+            timeout=TEAMLEADER_TIMEOUT,
+        )
+
+        if result["status"] == "done":
+            db.add_interaction(
+                task_id, f"teamleader:{session_id}", "platform",
+                "result", result["text"] or "", trace_id=trace_id,
+            )
+            return result
+
+        # 失败：记录并判断是否还有重试机会
+        logger.warning(
+            f"[{trace_id}] 唤醒 TeamLeader 失败（第 {attempt}/{WAKE_MAX_RETRIES} 次）"
+            f" event={event}: {result.get('error')}"
+        )
+        db.add_interaction(
+            task_id, f"teamleader:{session_id}", "platform",
+            "error",
+            f"唤醒失败（第 {attempt} 次）: {result.get('error') or '未知错误'}",
+            trace_id=trace_id,
+        )
+
+        if attempt < WAKE_MAX_RETRIES:
+            logger.info(f"[{trace_id}] {WAKE_RETRY_INTERVAL} 秒后进行第 {attempt + 1} 次唤醒重试")
+            time.sleep(WAKE_RETRY_INTERVAL)
+
+    # 三次均失败：标记任务失败，不再挂着
+    logger.error(
+        f"[{trace_id}] 唤醒 TeamLeader 已重试 {WAKE_MAX_RETRIES} 次均失败，"
+        f"任务 {task_id} 标记为 failed"
+    )
+    _fail_task(task_id, f"唤醒 TeamLeader 失败（已重试 {WAKE_MAX_RETRIES} 次）：{result.get('error')}")
+    return None
+
+
+def request_input(task_id, teamleader_session_id, question):
+    """
+    TeamLeader 通过 MCP 工具发起「需要补充信息」请求
+
+    调用后：
+    - task 状态置为 waiting_input，调度器不会再派发新 todo
+    - 推 input_required 事件，前端高亮提示用户
+    - TeamLeader 本轮对话结束，等用户通过 send_user_message 回复后再被唤醒
+
+    超时保护：看门狗在 TASK_WAITING_INPUT_TIMEOUT 秒后把任务标 failed。
+    """
+    func_member.verify_teamleader(task_id, teamleader_session_id)
+
+    db = AgentDB()
+    task = db.get_task(task_id)
+    if not task:
+        raise ValueError(f"任务 {task_id} 不存在")
+    if task["status"] in (TASK_DONE, TASK_FAILED):
+        raise ValueError(f"任务已结束（{task['status']}），无法请求补充")
+
+    db.update_task_status(task_id, TASK_WAITING_INPUT)
     db.add_interaction(
-        task_id, f"teamleader:{session_id}", "platform",
-        "result" if result["status"] == "done" else "error",
-        result["text"] or result.get("error", ""), trace_id=trace_id,
+        task_id, f"teamleader:{teamleader_session_id}", "platform",
+        "notify", f"[等待用户输入] {question}", trace_id=task["trace_id"],
     )
-
-    if result["status"] != "done":
-        logger.error(f"[{trace_id}] 唤醒 TeamLeader 失败 event={event}: {result.get('error')}")
-
-    return result
+    event_hub.publish(task_id, EV_INPUT_REQUIRED, {
+        "question": question,
+        "waiting_since": int(time.time()),
+    })
+    logger.info(f"[{task['trace_id']}] 任务 {task_id} 等待用户输入: {question[:100]}")
+    return {"status": "waiting_input", "question": question}
 
 
 def send_user_message(task_id, message, created_by=None):
@@ -213,6 +292,8 @@ def send_user_message(task_id, message, created_by=None):
 
     对话对象是 TeamLeader 不是 member —— 用户该对话的是「项目经理」。
     想让某个成员做什么，由 TeamLeader 翻译成 todo。
+
+    如果 task 处于 waiting_input 状态，收到用户回复后先恢复为 running。
     """
     db = AgentDB()
     task = db.get_task(task_id)
@@ -222,6 +303,11 @@ def send_user_message(task_id, message, created_by=None):
         raise ValueError(f"任务已结束（{task['status']}），无法追加消息")
     if not task.get("teamleader_session_id"):
         raise ValueError("TeamLeader 会话尚未就绪，请稍后再试")
+
+    # 用户回复时恢复 running，让调度器能继续工作
+    was_waiting = task["status"] == TASK_WAITING_INPUT
+    if was_waiting:
+        db.update_task_status(task_id, TASK_RUNNING)
 
     session_id = task["teamleader_session_id"]
     sess = db.get_session(session_id)

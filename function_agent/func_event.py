@@ -30,6 +30,7 @@ EV_PLAN_UPDATED = "plan_updated"
 EV_LEADER_MESSAGE = "leader_message"
 EV_TASK_DONE = "task_done"
 EV_RESYNC = "resync"
+EV_INPUT_REQUIRED = "input_required"   # TeamLeader 请求用户补充信息
 
 # 每个任务保留的事件数。一个任务几十条 todo、每条最多 3 个事件，百条量级够用
 BUFFER_SIZE = 500

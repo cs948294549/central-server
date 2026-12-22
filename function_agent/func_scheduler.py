@@ -167,7 +167,9 @@ class AgentScheduler:
         """重算 ready 并派发"""
         db = AgentDB()
         task = db.get_task(task_id)
-        if not task or task["status"] in (func_task.TASK_DONE, func_task.TASK_FAILED):
+        if not task or task["status"] in (
+            func_task.TASK_DONE, func_task.TASK_FAILED, func_task.TASK_WAITING_INPUT
+        ):
             return
 
         ready = func_todo.calc_ready_todos(task_id)
@@ -374,15 +376,17 @@ class AgentScheduler:
     # ------------------------------------------------------------------
     def _watchdog_loop(self):
         """
-        扫超时的 todo
+        扫超时的 todo 和长时间 waiting_input 的任务
 
-        超时处理靠 requests 的 timeout 参数自然触发（工作线程会收到 Timeout
-        异常并走失败分支），这里只做兜底告警：若某条 inflight 远超预期还在，
-        说明工作线程可能卡在了别的地方。
+        todo 超时靠 requests timeout 自然触发，这里只做兜底告警。
+        waiting_input 超时：用户超过 TASK_WAITING_INPUT_TIMEOUT 秒没回复，
+        直接标 failed，避免任务永久挂着。
         """
         while self.running:
             time.sleep(WATCHDOG_INTERVAL)
             now = time.time()
+
+            # --- todo 超时兜底告警 ---
             with self.inflight_lock:
                 stale = [
                     (key, info) for key, info in self.inflight.items()
@@ -393,6 +397,27 @@ class AgentScheduler:
                     f"todo {todo_id}(task={task_id}) 已运行 "
                     f"{int(now - info['started_at'])} 秒，超过超时 {info['timeout']} 秒仍未返回"
                 )
+
+            # --- waiting_input 超时 ---
+            try:
+                db = AgentDB()
+                waiting = db.list_tasks(status=func_task.TASK_WAITING_INPUT, limit=100)
+                for task in waiting:
+                    created_at = int(task.get("created_at") or 0)
+                    # 用 updated_at 更准确，没有就退到 created_at
+                    updated_at = int(task.get("updated_at") or created_at)
+                    if now - updated_at > func_task.TASK_WAITING_INPUT_TIMEOUT:
+                        logger.warning(
+                            f"任务 {task['task_id']} waiting_input 超时"
+                            f"（已等待 {int(now - updated_at)} 秒），标记为 failed"
+                        )
+                        func_task._fail_task(
+                            task["task_id"],
+                            f"等待用户输入超时（超过 "
+                            f"{func_task.TASK_WAITING_INPUT_TIMEOUT // 3600} 小时无回复）"
+                        )
+            except Exception as e:
+                logger.error(f"看门狗检查 waiting_input 超时异常: {str(e)}", exc_info=True)
 
     # ------------------------------------------------------------------
     # 待发队列

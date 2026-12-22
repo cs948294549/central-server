@@ -17,7 +17,6 @@ import logging
 from function_agent import func_member, func_task, func_todo
 from function_agent.func_scheduler import scheduler
 from function_agent.func_event import event_hub, EV_PLAN_UPDATED
-
 logger = logging.getLogger(__name__)
 
 
@@ -113,6 +112,15 @@ def tool_finish_task(task_id, teamleader_session_id, result, status="done"):
         teamleader_session_id=teamleader_session_id,
         result=result,
         status=status,
+    )
+
+
+def tool_request_input(task_id, teamleader_session_id, question):
+    """TeamLeader 发现信息不足，向用户发起补充请求"""
+    return func_task.request_input(
+        task_id=task_id,
+        teamleader_session_id=teamleader_session_id,
+        question=question,
     )
 
 
@@ -222,6 +230,19 @@ AGENT_MCP_TOOLS_prompt = [
             },
             "required": ["task_id", "teamleader_session_id", "result"]
         }
+    },
+    {
+        "name": "request_input",
+        "description": "向用户请求补充信息。当你发现完成任务所需的关键信息缺失（如设备 IP 未提供、需要用户确认操作范围、变更工单需人工决策等），调用这个工具暂停任务执行并向用户提问。调用后任务进入 waiting_input 状态，平台会高亮提示用户，用户回复后你会被重新唤醒。在等待期间平台不会继续派发新任务。不要用这个工具问可以通过查询成员或读已有结果解决的问题——那些走 query 类 todo 解决。",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string", "description": "任务 ID"},
+                "teamleader_session_id": {"type": "string", "description": "你自己的 session_id，平台据此校验身份"},
+                "question": {"type": "string", "description": "要向用户提出的问题，说清楚缺少什么信息以及为什么需要它"}
+            },
+            "required": ["task_id", "teamleader_session_id", "question"]
+        }
     }
 ]
 
@@ -236,4 +257,5 @@ AGENT_MCP_TOOLS = {
     "list_todos": tool_list_todos,
     "get_task": tool_get_task,
     "finish_task": tool_finish_task,
+    "request_input": tool_request_input,
 }
