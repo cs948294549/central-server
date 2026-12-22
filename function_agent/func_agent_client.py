@@ -220,16 +220,7 @@ def build_task_message(task_id, description, teamleader_session_id, member_roles
         f"（调用平台工具时这两个值都要带上，平台据此校验身份）\n\n"
         f"【任务内容】\n{description}\n\n"
         f"{roles_block}"
-        f"【工作方式】\n"
-        f"1. 先想清楚这个任务要分几步，每步归哪个角色做\n"
-        f"2. 用 create_member 创建需要的团队成员，拿到各自的 session_id\n"
-        f"3. 用 submit_todos 提交 todo-list（首次 base_version=0），"
-        f"用 deps 表达先后顺序——无依赖的会立刻派发，有依赖的等上游完成\n"
-        f"4. 之后平台会按依赖顺序自动派发，完成后唤醒你\n"
-        f"5. 被唤醒时可以用 get_todo_result 读结果、补充新的 todo，"
-        f"或者用 finish_task 给出最终结论\n\n"
-        f"注意：你不需要自己去执行具体工作，也不要直接联系成员——"
-        f"所有派发都由平台完成。现在开始拆解。"
+        f"现在开始拆解。"
     )
 
 
