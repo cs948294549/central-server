@@ -26,6 +26,7 @@ CREATE TABLE agent_endpoints (
 
     role VARCHAR(32) NOT NULL COMMENT '角色标识: teamleader/network/server/asset/knowledge',
     label VARCHAR(64) NOT NULL COMMENT '角色中文名, 前端展示用',
+    description TEXT DEFAULT NULL COMMENT '该角色能干什么, 写进发给 TeamLeader 的角色清单, 由它据此决定拆解和分派',
     endpoint VARCHAR(128) NOT NULL COMMENT '容器地址, 如 http://10.1.2.3:3001',
     auth_token VARCHAR(255) DEFAULT NULL COMMENT '容器 AGENT_AUTH_TOKEN, 为空表示容器未开认证',
 

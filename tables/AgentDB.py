@@ -77,7 +77,7 @@ class AgentDB(mysqldb_netops):
     # agent_endpoints
     # ==================================================================
     ENDPOINT_COLUMNS = [
-        "id", "role", "label", "endpoint", "auth_token",
+        "id", "role", "label", "description", "endpoint", "auth_token",
         "max_concurrent", "todo_timeout", "enable",
         "created_at", "updated_at",
     ]
@@ -99,10 +99,11 @@ class AgentDB(mysqldb_netops):
     def add_endpoint(self, data):
         return self._exec(
             "INSERT INTO agent_endpoints"
-            " (role, label, endpoint, auth_token, max_concurrent, todo_timeout, enable, created_at)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
+            " (role, label, description, endpoint, auth_token, max_concurrent, todo_timeout, enable, created_at)"
+            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
             (
-                data["role"], data["label"], data["endpoint"],
+                data["role"], data["label"], data.get("description") or None,
+                data["endpoint"],
                 data.get("auth_token") or None,
                 int(data.get("max_concurrent", 5)),
                 int(data.get("todo_timeout", 1800)),
@@ -113,7 +114,8 @@ class AgentDB(mysqldb_netops):
 
     def update_endpoint(self, role, data):
         fields, params = [], []
-        for key in ("label", "endpoint", "auth_token", "max_concurrent", "todo_timeout", "enable"):
+        for key in ("label", "description", "endpoint", "auth_token",
+                    "max_concurrent", "todo_timeout", "enable"):
             if key not in data:
                 continue
             fields.append(f"{key}=%s")

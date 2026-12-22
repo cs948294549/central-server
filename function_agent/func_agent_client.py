@@ -184,20 +184,38 @@ def health(endpoint, auth_token=None, timeout=5):
 # ----------------------------------------------------------------------
 # 消息模板
 # ----------------------------------------------------------------------
-def build_task_message(task_id, description, teamleader_session_id):
+def build_task_message(task_id, description, teamleader_session_id, member_roles=None):
     """
-    发给 TeamLeader 的首条消息：交代任务、身份、可用工具
+    发给 TeamLeader 的首条消息：交代任务、身份、可用角色、工作方式
 
     task_id 和 session_id 必须告诉它，因为每次调平台 MCP 工具都要带这两个参数。
+    member_roles 是启用中的角色列表 [{role, label, description}]，
+    不从工具描述里猜——由平台从 agent_endpoints 读出来告诉它。
     """
+    role_lines = []
+    for r in (member_roles or []):
+        # teamleader 自己不用告诉它
+        if r.get("role") == "teamleader":
+            continue
+        desc = r.get("description") or ""
+        role_lines.append(
+            f"- {r['role']}（{r.get('label', '')}）" + (f"：{desc}" if desc else "")
+        )
+    roles_block = (
+        "【可用成员角色】\n" + "\n".join(role_lines) + "\n"
+        "（以上是平台已登记的角色，create_member 的 role 只能从这里面选，"
+        "没有合适的就不要硬凑）\n\n"
+    ) if role_lines else ""
+
     return (
         f"你是本次任务的 TeamLeader，负责拆解任务、组建团队、汇总结论。\n\n"
         f"【任务ID】{task_id}\n"
         f"【你的会话ID】{teamleader_session_id}\n"
         f"（调用平台工具时这两个值都要带上，平台据此校验身份）\n\n"
         f"【任务内容】\n{description}\n\n"
+        f"{roles_block}"
         f"【工作方式】\n"
-        f"1. 先想清楚这个任务要分几步、每步归谁做\n"
+        f"1. 先想清楚这个任务要分几步，每步归哪个角色做\n"
         f"2. 用 create_member 创建需要的团队成员，拿到各自的 session_id\n"
         f"3. 用 submit_todos 提交 todo-list（首次 base_version=0），"
         f"用 deps 表达先后顺序——无依赖的会立刻派发，有依赖的等上游完成\n"

@@ -33,7 +33,10 @@ def resolve_role_endpoint(role):
     db = AgentDB()
     ep = db.get_endpoint(role)
     if not ep:
-        raise ValueError(f"角色 {role} 未在 agent_endpoints 中登记")
+        available = [e["role"] for e in db.get_endpoints(enable_only=True)]
+        raise ValueError(
+            f"角色 {role} 未在 agent_endpoints 中登记，可用角色：{', '.join(available) or '无'}"
+        )
     if not int(ep.get("enable", 0)):
         raise ValueError(f"角色 {role} 已停用")
     return ep
@@ -123,7 +126,11 @@ def dispatch_task_to_teamleader(task_id, description, session_id, endpoint, trac
     （MCP 工具调用发生在它这一轮对话内部）。
     """
     db = AgentDB()
-    message = func_agent_client.build_task_message(task_id, description, session_id)
+    # 把平台登记的角色和描述告诉 TeamLeader，它才知道该建哪些成员、每个能干什么
+    member_roles = db.get_endpoints(enable_only=True)
+    message = func_agent_client.build_task_message(
+        task_id, description, session_id, member_roles=member_roles
+    )
 
     db.add_interaction(task_id, "platform", f"teamleader:{session_id}", "command",
                        message, trace_id=trace_id)
