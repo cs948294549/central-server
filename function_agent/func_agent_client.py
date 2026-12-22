@@ -91,6 +91,7 @@ def chat(endpoint, message, trace_id, session_id=None, auth_token=None,
     result["session_id"] = resp.headers.get("X-Session-Id") or session_id
 
     chunks = []
+    done_result = None
     try:
         for event, data in _iter_sse(resp):
             if event == EVENT_TEXT:
@@ -107,6 +108,10 @@ def chat(endpoint, message, trace_id, session_id=None, auth_token=None,
                     result["tools"].append(name)
             elif event == EVENT_DONE:
                 result["status"] = "done"
+                # 容器在 done 事件里带最终答复（CLI 的 result 字段）。
+                # text 事件里混着工具调用之间的过程叙述，不能作为结果使用。
+                if isinstance(data.get("result"), str):
+                    done_result = data["result"]
                 break
             elif event == EVENT_ERROR:
                 result["status"] = "error"
@@ -119,7 +124,8 @@ def chat(endpoint, message, trace_id, session_id=None, auth_token=None,
     finally:
         resp.close()
 
-    result["text"] = "".join(chunks)
+    # 优先用最终答复；拿不到（比如老版本容器）退回到累积的文本
+    result["text"] = done_result if done_result is not None else "".join(chunks)
 
     # 流被对端关掉但没收到 done：按失败处理，但保留已拿到的文本
     if result["status"] != "done" and not result["error"]:
