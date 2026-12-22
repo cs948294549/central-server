@@ -101,8 +101,14 @@ def bootstrap_task(task_id):
         _fail_task(task_id, f"TeamLeader 拆解失败: {result.get('error')}")
         return False
 
-    # 拆解完但一条 todo 都没提交：当失败处理，否则任务会一直挂着
+    # 拆解完但一条 todo 都没提交：
+    # - 若 task 已进入 waiting_input，说明 TeamLeader 调了 request_input，属于合法路径
+    # - 否则视为拆解失败
     if not db.list_todos(task_id):
+        task = db.get_task(task_id)
+        if task and task["status"] == TASK_WAITING_INPUT:
+            logger.info(f"[{trace_id}] TeamLeader 调用 request_input，等待用户输入")
+            return True
         _fail_task(task_id, "TeamLeader 未提交任何 todo，任务无法推进")
         return False
 
