@@ -85,6 +85,24 @@ GROUPS = {
             "egress_regex": [r"Ethernet1/51( .*)?"],
         },
     },
+    "博兴腾讯云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc07_m01",
+                "cbs2_dc07_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/25( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc07_m01",
+                "cbs2_dc07_m01"
+            ],
+            "egress_regex": [r"Ethernet1/25( .*)?"],
+        },
+    },
     "M5火山云": {
         "入口": {
             "index": "elastiflow-*-ecs-*",
@@ -99,6 +117,42 @@ GROUPS = {
                 "cbs1_dc09_m01"
             ],
             "egress_regex": [r"Ethernet1/51( .*)?"],
+        },
+    },
+    "M5华为云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01",
+                "cbs2_dc09_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/4( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01",
+                "cbs2_dc09_m01"
+            ],
+            "egress_regex": [r"Ethernet1/4( .*)?"],
+        },
+    },
+    "M5腾讯云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01",
+                "cbs2_dc09_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/52( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01",
+                "cbs2_dc09_m01"
+            ],
+            "egress_regex": [r"Ethernet1/52( .*)?"],
         },
     },
     "博兴-M5专线": {
@@ -153,6 +207,24 @@ GROUPS = {
                 "bbs2_dc07_m01"
             ],
             "egress_regex": [r"Ethernet1/4( .*)?", r"Ethernet1/7( .*)?"],
+        },
+    },
+    "顺义腾讯云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc05_m01",
+                "cbs2_dc05_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/52( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc05_m01",
+                "cbs2_dc05_m01"
+            ],
+            "egress_regex": [r"Ethernet1/52( .*)?"],
         },
     },
 }
