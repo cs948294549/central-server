@@ -162,16 +162,14 @@ def _get_egress_by_gate(ip, next_hops, egress_cache):
     :return: {next_hop: if_name}
     """
     result = {}
-    db = None
     for nh in next_hops:
         cache_key = (ip, nh)
         if cache_key in egress_cache:
             if egress_cache[cache_key]:
                 result[nh] = egress_cache[cache_key]
             continue
-        if db is None:
-            db = CollectDB()
-        rows = db.getfulltextDeviceGates({
+        # 注意：getfulltextDeviceGates 每次执行后都会关闭连接，不能复用 CollectDB 实例
+        rows = CollectDB().getfulltextDeviceGates({
             "ip": "^{}$".format(ip),
             "gate": nh,
             "unlimit": "1",
