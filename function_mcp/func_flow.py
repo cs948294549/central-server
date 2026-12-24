@@ -73,16 +73,30 @@ GROUPS = {
         "入口": {
             "index": "elastiflow-*-ecs-*",
             "hosts": [
-                "cbs1_dc07_m01",
-                "cbs2_dc07_m01"
+                "cbs1_dc07_m01"
             ],
             "ingress_regex": [r"Ethernet1/51( .*)?"],
         },
         "出口": {
             "index": "elastiflow-*-ecs-*",
             "hosts": [
-                "cbs1_dc07_m01",
-                "cbs2_dc07_m01"
+                "cbs1_dc07_m01"
+            ],
+            "egress_regex": [r"Ethernet1/51( .*)?"],
+        },
+    },
+    "M5火山云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/51( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc09_m01"
             ],
             "egress_regex": [r"Ethernet1/51( .*)?"],
         },
