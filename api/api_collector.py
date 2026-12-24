@@ -5,6 +5,7 @@ from function_collector.func_search import func_fulltext, get_deviceslist, get_e
 from function_collector.func_search import getfulltextDeviceGates_v4, getfulltextDeviceGates_v6, get_arp_list
 from function_collector.func_search import get_mac_table_by_tor, get_device_sns, get_device_summary
 from function_collector.func_zabbix import query_port_traffic
+from function_collector.func_route_path import path_detect
 from function_mcp.func_cmdb import transIP
 from lib_snmp.snmpAgent import snmpget, snmpwalk
 from config.config import Config
@@ -224,4 +225,23 @@ def device_summary():
         return APIResponse.success(data=respond, message="查询成功")
     except Exception as e:
         logger.error(f"设备统计汇总失败: {e}")
+        return APIResponse.server_error(message="接口异常，异常原因:{}".format(str(e)))
+
+@collector_bp.route('/route_path', methods=['POST'])
+def route_path():
+    """
+    逐跳路由路径查询
+    请求：{"src": "源设备IP", "dst": "目标IP"}
+    返回：每跳的 {ip, gateway, if_name, sysname, hop, nexthops, netxhopdev}
+    """
+    try:
+        data = request.json or {}
+        if "src" in data.keys() and "dst" in data.keys():
+            logger.info(f"{str(g.user)}查询路由路径，源{data['src']} 目标{data['dst']}")
+            respond = path_detect(src=data["src"], dst=data["dst"])
+            return APIResponse.success(data=respond, message="查询成功")
+        else:
+            return APIResponse.error(message="缺失参数 src/dst")
+    except Exception as e:
+        logger.error(f"查询路由路径失败: {e}")
         return APIResponse.server_error(message="接口异常，异常原因:{}".format(str(e)))
