@@ -1,8 +1,9 @@
 """
 在 esflow(ElastiFlow) 中按明细 IP 统计某个出口的流量。
 
-搜索条件按"出口"分组成变量，新增出口只需在 GROUPS 里加一项。
-默认分组：博兴出口（两台 bx-fw-bj01 防火墙，出方向接口）。
+搜索条件按"线路"分组成变量，新增线路只需在 GROUPS 里加一项；每条线路有两个方向，
+由 direction 参数指定：入口=进入线路主站点，出口=从主站点出去。
+默认线路：博兴（两台 bx-fw-bj01 防火墙，公网方向）。
 
 输出：出方向/入方向各自按 IP 汇总的 字节数 / 包数 / flow 条数，以及占比。
 沿用 daos/elasticsearch_DB.py 里已建好的 ES 客户端(g_es)，首次使用时才连接，
@@ -16,45 +17,129 @@ SHANGHAI = timezone(timedelta(hours=8))
 warnings.filterwarnings("ignore")  # 屏蔽 verify_certs=False / LibreSSL 的告警噪音
 
 # ============================ 默认参数 ============================
-
-DEFAULT_GROUP = "博兴出口"
 DEFAULT_LAST_MINUTES = 30
 DEFAULT_TOP_N = 5
 
-# ============================ 出口分组 ============================
+# 方向：相对线路主站点（名称里的第一个站点；公网线路主站点即该站点）
+#   入口 = 进入主站点，走 observer.ingress.interface.name
+#   出口 = 从主站点出去，走 observer.egress.interface.name
+DIRECTION_IN = "入口"
+DIRECTION_OUT = "出口"
+DIRECTIONS = (DIRECTION_IN, DIRECTION_OUT)
+
+# ============================ 线路分组 ============================
+# 结构：线路 -> 方向 -> 筛选条件。
+# 公网线路用站点名；专线用"主站点-对端"，入口/出口都相对主站点。
+# 每个方向的筛选条件独立配置，入向/出向的 hosts、接口可以不同。
 
 GROUPS = {
-    "博兴出口": {
-        "index": "elastiflow-*-ecs-*",
-        "hosts": [
-            "dc07-prod-dc07-bx-fw-bj01host-039671",
-            "dc07-prod-dc07-bx-fw-bj01host-039672",
-        ],
-        "egress_regex": [r"出方向接口( .*)?"],
+    "博兴公网": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "dc07-prod-dc07-bx-fw-bj01host-039671",
+                "dc07-prod-dc07-bx-fw-bj01host-039672",
+            ],
+            "ingress_regex": [r"出方向接口( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "dc07-prod-dc07-bx-fw-bj01host-039671",
+                "dc07-prod-dc07-bx-fw-bj01host-039672",
+            ],
+            "egress_regex": [r"出方向接口( .*)?"],
+        },
     },
-    "博兴入口": {
-        "index": "elastiflow-*-ecs-*",
-        "hosts": [
-            "dc07-prod-dc07-bx-fw-bj01host-039671",
-            "dc07-prod-dc07-bx-fw-bj01host-039672",
-        ],
-        "ingress_regex": [r"出方向接口( .*)?"],
+    "M5机房公网": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "dc09_fw1",
+                "dc09_fw2",
+            ],
+            "ingress_regex": [r"出方向接口( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "dc09_fw1",
+                "dc09_fw2",
+            ],
+            "egress_regex": [r"出方向接口( .*)?"],
+        },
     },
-    "M5机房出口": {
-        "index": "elastiflow-*-ecs-*",
-        "hosts": [
-            "dc09_fw1",
-            "dc09_fw2",
-        ],
-        "egress_regex": [r"出方向接口( .*)?"],
+    "博兴火山云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc07_m01",
+                "cbs2_dc07_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/51( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc07_m01",
+                "cbs2_dc07_m01"
+            ],
+            "egress_regex": [r"Ethernet1/51( .*)?"],
+        },
     },
-    "M5机房入口": {
-        "index": "elastiflow-*-ecs-*",
-        "hosts": [
-            "dc09_fw1",
-            "dc09_fw2",
-        ],
-        "ingress_regex": [r"出方向接口( .*)?"],
+    "博兴-M5专线": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc07_m01",
+                "bbs2_dc07_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/5( .*)?", r"Ethernet1/6( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc07_m01",
+                "bbs2_dc07_m01"
+            ],
+            "egress_regex": [r"Ethernet1/5( .*)?", r"Ethernet1/6( .*)?"],
+        },
+    },
+    "M5-顺义专线": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc09_m01",
+                "bbs2_dc09_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/7( .*)?", r"Ethernet1/7( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc09_m01",
+                "bbs2_dc09_m01"
+            ],
+            "egress_regex": [r"Ethernet1/7( .*)?", r"Ethernet1/7( .*)?"],
+        },
+    },
+    "博兴-顺义专线": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc07_m01",
+                "bbs2_dc07_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/4( .*)?", r"Ethernet1/7( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "bbs1_dc07_m01",
+                "bbs2_dc07_m01"
+            ],
+            "egress_regex": [r"Ethernet1/4( .*)?", r"Ethernet1/7( .*)?"],
+        },
     },
 }
 
@@ -201,20 +286,34 @@ def human(n):
 
 # ---------------------------- 核心查询 ----------------------------
 
-def query_traffic(group, last_minutes=None, time_min=None, time_max=None, top_n=None):
-    """查询一个出口分组的流量，返回结构化结果（不格式化）。
+def query_traffic(group, direction, last_minutes=None, time_min=None, time_max=None, top_n=None):
+    """查询某条线路某个方向的流量，返回结构化结果（不格式化）。
 
-    group: GROUPS 里的分组名。
+    group: GROUPS 里的线路名。
+    direction: DIRECTIONS 里的方向（入口/出口），必填。
     返回 dict，失败时 ok=False 且 error 说明原因。
     """
+    if not group:
+        return {"ok": False, "group": group,
+                "error": f"必须指定线路 group；可选线路: {', '.join(GROUPS)}"}
     if group not in GROUPS:
         return {"ok": False, "group": group,
-                "error": f"未知分组: {group}；可选分组: {', '.join(GROUPS)}"}
-    cfg = GROUPS[group]
+                "error": f"未知线路: {group}；可选线路: {', '.join(GROUPS)}"}
+    line = GROUPS[group]
+    if not direction:
+        return {"ok": False, "group": group,
+                "error": f"必须指定方向 direction；可选方向: {' / '.join(line)}"}
+    if direction not in line:
+        return {"ok": False, "group": group, "direction": direction,
+                "error": f"线路 {group} 未知方向: {direction}；可选方向: {' / '.join(line)}"}
+    cfg = line[direction]
 
     hosts = cfg.get("hosts")
     egress_regex = cfg.get("egress_regex")
     ingress_regex = cfg.get("ingress_regex")
+    if not hosts or not (egress_regex or ingress_regex):
+        return {"ok": False, "group": group, "direction": direction,
+                "error": f"线路 {group} 的 {direction} 方向尚未配置 hosts/接口条件"}
     t_min, t_max = resolve_window(last_minutes, time_min, time_max)
     if top_n is None:
         top_n = DEFAULT_TOP_N
@@ -225,6 +324,7 @@ def query_traffic(group, last_minutes=None, time_min=None, time_max=None, top_n=
         "ok": True,
         "error": None,
         "group": group,
+        "direction": direction,
         "index": cfg["index"],
         "hosts": hosts,
         "egress_regex": egress_regex,
@@ -248,7 +348,7 @@ def format_traffic(result):
     lines = []
     add = lines.append
     add("=" * 83)
-    add(f"esflow 明细 IP 流量统计  [{result['group']}]")
+    add(f"esflow 明细 IP 流量统计  [{result['group']} · {result['direction']}]")
     add(f"  索引模式 : {result['index']}")
     add(f"  时间窗口 : {to_local(result['time_min'])} ~ {to_local(result['time_max'])}  (北京时间)")
     add(f"             {result['time_min']} ~ {result['time_max']}  (UTC, 实际下发给 ES 的值)")
@@ -296,31 +396,31 @@ def table_text(title, data, total_bytes):
 
 # ---------------------------- MCP 入口 ----------------------------
 
-def query_flow_traffic(group=None, top_n=None, last_minutes=None, time_min=None, time_max=None):
+def query_flow_traffic(group=None, direction=None, top_n=None, last_minutes=None, time_min=None, time_max=None):
     """
-    查询某个出口的明细 IP 流量统计（按源 IP / 目的 IP Top N 汇总）。
+    查询某条线路某个方向的明细 IP 流量统计（按源 IP / 目的 IP Top N 汇总）。
 
     默认查最近 30 分钟；需要查指定时间时传 time_min / time_max（北京时间，左闭右开区间），
     也可以只传 last_minutes 查最近 N 分钟。time_min 优先于 last_minutes。
 
-    :param group: 出口分组名，默认"博兴出口"；可选：博兴出口 / 博兴入口 / M5机房出口 / M5机房入口
+    :param group: 线路名，必填，取值见 GROUPS（公网线路如 博兴公网，专线如 博兴-M5专线）
+    :param direction: 方向，必填，入口=进入线路主站点，出口=从主站点出去。
+        例：博兴公网+入口=公网→博兴，博兴-M5专线+入口=M5→博兴，博兴-M5专线+出口=博兴→M5
     :param top_n: 每个方向返回前 N 个 IP，默认 5
     :param last_minutes: 最近 N 分钟；不传 time_min 时生效，默认 30
     :param time_min: 起始时间，北京时间，如 2026-12-09 08:00 或 2026-12-09T08:00:00
     :param time_max: 结束时间，北京时间，格式同 time_min；只传 time_min 时默认到当前
     :return: 报表文本（每个 IP 已补上 CMDB 归属描述）
     """
-    group = group or DEFAULT_GROUP
     try:
-        result = query_traffic(group, last_minutes=last_minutes,
+        result = query_traffic(group, direction, last_minutes=last_minutes,
                                time_min=time_min, time_max=time_max, top_n=top_n)
     except Exception as e:
-        return f"查询失败 [{group}]: {type(e).__name__}: {e}"
+        return f"查询失败 [{group} {direction}]: {type(e).__name__}: {e}"
     return transIP(format_traffic(result), search_type="server")
 
 
 if __name__ == '__main__':
-    # 博兴出口 M5机房出口
-    test = query_flow_traffic(group="博兴入口", top_n=10,
-                              time_min="2026-12-09 04:00", time_max="2026-12-09 04:30")
+    test = query_flow_traffic(direction="出口", group="博兴-M5专线", top_n=10,
+                              time_min="2026-12-23 18:00", time_max="2026-12-23 19:00")
     print(test)

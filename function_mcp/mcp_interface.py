@@ -4,7 +4,7 @@ from function_mcp.func_cmdb import (
     search_device_list, location_device, query_cloud_bill, transIP,
     search_dedicated_line, get_dedicated_line_detail
 )
-from function_mcp.func_flow import query_flow_traffic
+from function_mcp.func_flow import query_flow_traffic, GROUPS, DIRECTIONS
 from function_mcp.func_zabbix_flow import query_zabbix_port_traffic
 from function_collector.func_search import get_ex_portinfo
 
@@ -102,17 +102,26 @@ MCP_TOOLS_prompt = [
     },
     {
         "name": "query_flow_traffic",
-        "description": "查询某个网络出口的明细 IP 大流量统计（基于 esflow/ElastiFlow）。按源 IP（出方向）和目的 IP（入方向）分别汇总 Top N 的流量、包数、flow 条数及占比，并自动为每个 IP 补上 CMDB 归属描述。用于排查出口大流量 IP、定位异常占用带宽的服务器。默认查询最近 30 分钟；需要查指定时间段时传 time_min / time_max（北京时间），或传 last_minutes 查最近 N 分钟。",
+        "description": "查询某条网络线路（公网出口或专线）在指定方向上的明细 IP 大流量统计（基于 esflow/ElastiFlow），必须同时指定线路 group 和方向 direction。用于排查出口大流量 IP、定位异常占用带宽的服务器。默认查询最近 30 分钟。",
         "inputSchema": {
             "type": "object",
             "properties": {
-                "group": {"type": "string", "description": "出口分组名，默认“博兴出口”，可选：博兴出口/博兴入口 / M5机房出口 / M5机房入口"},
+                "group": {
+                    "type": "string",
+                    "enum": list(GROUPS),
+                    "description": "不要自定义生成，只能用枚举列表",
+                },
+                "direction": {
+                    "type": "string",
+                    "enum": list(DIRECTIONS),
+                    "description": "方向，必填，相对线路主站点（名称里第一个站点）：如 博兴-M5专线+入口=M5→博兴 博兴-M5专线+出口=博兴→M5",
+                },
                 "top_n": {"type": "integer", "description": "每个方向返回前 N 个 IP，默认 5"},
                 "last_minutes": {"type": "integer", "description": "查询最近 N 分钟，默认 30；传了 time_min 时忽略此项"},
                 "time_min": {"type": "string", "description": "起始时间，北京时间，格式如 2026-12-09 08:00 或 2026-12-09T08:00:00"},
                 "time_max": {"type": "string", "description": "结束时间，北京时间，格式同 time_min；只传 time_min 时默认到当前时刻"}
             },
-            "required": []
+            "required": ["group", "direction"]
         }
     },
     {

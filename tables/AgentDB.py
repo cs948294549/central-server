@@ -1,7 +1,7 @@
 """
 Agent 管理平台数据读写
 
-对应 6 张表，建表脚本见 scripts/db_agent.sql：
+对应 6 张表，建表脚本见 scripts/db_create.sql（Agent 管理平台表一节）：
   agent_endpoints      角色路由表
   agent_tasks          任务表
   agent_sessions       会话登记表
