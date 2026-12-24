@@ -231,8 +231,8 @@ def device_summary():
 def route_path():
     """
     逐跳路由路径查询
-    请求：{"src": "源设备IP", "dst": "目标IP"}
-    返回：每跳的 {ip, gateway, if_name, sysname, hop, nexthops, netxhopdev}
+    请求：{"src": "源IP", "dst": "目标IP"}
+    返回：{"nodes": [{ip, sysname, hop}], "links": [{source, source_if, target, target_if, nexthop, hop}]}
     """
     try:
         data = request.json or {}

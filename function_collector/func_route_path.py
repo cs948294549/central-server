@@ -366,6 +366,31 @@ def path_detect(src, dst):
 
     level = []
     searched_list = set()
+    # 图结构：nodes 以设备为节点（按设备 IP 去重，hop 取最小）
+    #         links 以「源设备+源接口 -> 目标设备+目标接口」为一条链路，同一链路多次发现时 hop 取最小
+    nodes = {}
+    links = {}
+
+    def _add_node(ip, sysname, hop):
+        if ip not in nodes:
+            nodes[ip] = {"ip": ip, "sysname": sysname or "", "hop": hop}
+        elif hop < nodes[ip]["hop"]:
+            nodes[ip]["hop"] = hop
+
+    def _add_link(source, source_if, target, target_if, nexthop, hop):
+        key = (source, source_if, target, target_if)
+        if key not in links:
+            links[key] = {
+                "source": source,
+                "source_if": source_if or "",
+                "target": target,
+                "target_if": target_if or "",
+                "nexthop": nexthop,
+                "hop": hop,
+            }
+        elif hop < links[key]["hop"]:
+            links[key]["hop"] = hop
+
     for gate in src_gates:
         dev = {
             "ip": gate["ip"],
@@ -378,9 +403,9 @@ def path_detect(src, dst):
         if key in searched_list:
             continue
         searched_list.add(key)
+        _add_node(dev["ip"], dev["sysname"], 1)
         level.append({"dev": dev, "vrf": ""})
 
-    final_respond = []
     with ThreadPoolExecutor(max_workers=DEVICE_WORKERS) as executor:
         while len(level) > 0:
             # 1. 批量查询本层设备信息
@@ -392,9 +417,9 @@ def path_detect(src, dst):
                 device_groups.setdefault(item["dev"]["ip"], []).append((idx, item))
 
             futures = {}
-            for ip, nodes in device_groups.items():
+            for ip, nodes_in_group in device_groups.items():
                 futures[ip] = executor.submit(
-                    _process_device, ip, nodes, dst, device_cache, interface_vrf_cache,
+                    _process_device, ip, nodes_in_group, dst, device_cache, interface_vrf_cache,
                     route_cache, gate_cache, gate_lock
                 )
             node_results = {}
@@ -408,31 +433,29 @@ def path_detect(src, dst):
                 all_next_hops.extend(next_hops)
             _get_gates_by_nexthops(all_next_hops, gate_cache, gate_lock)
 
-            # 4. 按原顺序组装结果并生成下一层
+            # 4. 组装图结构并生成下一层
             next_level = []
             for idx, item in enumerate(level):
                 gate_switch = item["dev"]
-                vrf_check = item["vrf"]
-                ret = gate_switch.copy()
-                ret["gateway"], ret["ip"] = ret["ip"], ret["gateway"]
+                vrf_info = item.get("vrf", "")
 
-                next_hops, vrf_info = node_results.get(idx, ([], ""))
+                next_hops, _ = node_results.get(idx, ([], ""))
                 if "127.0.0.1" in next_hops:
                     next_hops.pop(next_hops.index("127.0.0.1"))
-                ret["nexthops"] = next_hops
+                next_hop_num = gate_switch["hop"] + 1
 
-                next_hop_devs = {}
                 for next_hop in next_hops:
                     with gate_lock:
                         devs_info = list(gate_cache.get(next_hop, []))
+                    if len(devs_info) == 0:
+                        # 下一跳未归属到已知设备，作为无 sysname 的节点挂链路
+                        _add_node(next_hop, "", next_hop_num)
+                        _add_link(gate_switch["ip"], gate_switch["if_name"], next_hop, "", next_hop, next_hop_num)
+                        continue
                     for j in devs_info:
-                        if j["ip"] in next_hop_devs.keys():
-                            if next_hop not in next_hop_devs[j["ip"]]:
-                                next_hop_devs[j["ip"]].append(next_hop)
-                        else:
-                            next_hop_devs[j["ip"]] = [next_hop]
-
-                        next_hop_num = gate_switch["hop"] + 1
+                        _add_node(j["ip"], j["sysname"], next_hop_num)
+                        _add_link(gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"],
+                                  next_hop, next_hop_num)
                         if next_hop_num > MAX_HOP:
                             continue
                         key = (j["ip"], j["if_name"])
@@ -447,9 +470,9 @@ def path_detect(src, dst):
                             "hop": next_hop_num,
                         }
                         next_level.append({"dev": dev, "vrf": vrf_info})
-                ret["netxhopdev"] = next_hop_devs
-                final_respond.append(ret)
 
             level = next_level
 
-    return final_respond
+    node_list = sorted(nodes.values(), key=lambda x: (x["hop"], x["ip"]))
+    link_list = sorted(links.values(), key=lambda x: (x["hop"], x["source"], x["source_if"], x["target"], x["target_if"]))
+    return {"nodes": node_list, "links": link_list}
