@@ -249,7 +249,7 @@ def route_path():
         if "src" not in data.keys() or "dst" not in data.keys():
             return APIResponse.error(message="缺失参数 src/dst")
         mode = data.get("mode", "full")
-        operator = str(g.user)
+        operator = g.user.get("username", "") if isinstance(g.user, dict) else str(g.user)
         logger.info(f"{operator}查询路由路径，源{data['src']} 目标{data['dst']} 模式{mode}")
 
         if mode == "stream":
