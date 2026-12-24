@@ -227,6 +227,24 @@ GROUPS = {
             "egress_regex": [r"Ethernet1/52( .*)?"],
         },
     },
+    "怀来腾讯云": {
+        "入口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc19_m01",
+                "cbs2_dc19_m01"
+            ],
+            "ingress_regex": [r"Ethernet1/54( .*)?"],
+        },
+        "出口": {
+            "index": "elastiflow-*-ecs-*",
+            "hosts": [
+                "cbs1_dc19_m01",
+                "cbs2_dc19_m01"
+            ],
+            "egress_regex": [r"Ethernet1/54( .*)?"],
+        },
+    },
 }
 
 # ================================================================
