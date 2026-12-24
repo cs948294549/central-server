@@ -9,6 +9,7 @@ from collections import OrderedDict
 from lib_ssh.sshClient import run_ssh_command
 from tables.CollectDB import CollectDB
 from tables.RoutePathDB import RoutePathDB
+from utils.ipaddr import ip2decimalism
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +61,7 @@ IF_VRF_REGEX = {
 REG_H3C_FIB = re.compile(r"^([\d./]+)\s+([\d.]+)\s+\S+\s+(\S+)\s+(\S+)?\s*$")
 REG_IP = re.compile(r"(?:\d+\.){3}\d+")
 REG_CISCO_XR_VIA = re.compile(r"((?:\d+\.){3}\d+),\s+from\s+(?:(?:\d+\.){3}\d+)")
-REG_CISCO_VIA = re.compile(r"via\s+((?:\d+\.){3}\d+),")
+REG_CISCO_VIA = re.compile(r"via\s+((?:\d+\.){3}\d+)(?:,\s*([A-Za-z][\w./:-]+))?")
 
 
 def _is_ipv4(ip):
@@ -154,6 +155,40 @@ def _get_gates_by_nexthops(next_hops, gate_cache, gate_lock):
                 gate_cache[gateway].append(row)
 
 
+def _get_egress_by_gate(ip, next_hops, egress_cache):
+    """
+    用本设备 gates 记录的网段（startip <= 下一跳 <= endip）匹配下一跳，得到出接口
+    :param egress_cache: {(ip, next_hop): if_name} 缓存
+    :return: {next_hop: if_name}
+    """
+    result = {}
+    db = None
+    for nh in next_hops:
+        cache_key = (ip, nh)
+        if cache_key in egress_cache:
+            if egress_cache[cache_key]:
+                result[nh] = egress_cache[cache_key]
+            continue
+        if db is None:
+            db = CollectDB()
+        rows = db.getfulltextDeviceGates({
+            "ip": "^{}$".format(ip),
+            "gate": nh,
+            "unlimit": "1",
+        })
+        if rows == "failed":
+            rows = []
+        if_name = ""
+        for row in rows:
+            if row.get("if_name"):
+                if_name = row["if_name"]
+                break
+        egress_cache[cache_key] = if_name
+        if if_name:
+            result[nh] = if_name
+    return result
+
+
 def _parse_interface_vrf(vendor, interface_info):
     """从接口配置中解析绑定的 vrf / vpn-instance，未绑定返回空字符串"""
     reg = IF_VRF_REGEX.get(vendor)
@@ -170,8 +205,9 @@ def _route_cmd(vendor, vrf, dst):
 
 
 def _parse_next_hops(vendor, route_info, vrf):
-    """解析路由回显得到下一跳列表"""
+    """解析路由回显得到下一跳列表及出接口映射 {next_hop: egress_if}"""
     next_hops = []
+    egress_map = {}
     if vendor == "h3c":
         vpn_next_hops = []
         for line in route_info.split("\n"):
@@ -192,7 +228,7 @@ def _parse_next_hops(vendor, route_info, vrf):
                         next_hops.append(next_hop)
         if vpn_next_hops:
             next_hops.extend(vpn_next_hops)
-        return next_hops, vpn_next_hops
+        return next_hops, vpn_next_hops, egress_map
 
     if vendor == "huawei":
         for line in route_info.split("\n"):
@@ -200,19 +236,24 @@ def _parse_next_hops(vendor, route_info, vrf):
             if len(fields) > 2 and REG_IP.fullmatch(fields[-2]):
                 if fields[-2] not in next_hops:
                     next_hops.append(fields[-2])
-        return next_hops, []
+                iface = fields[-1]
+                if iface and not REG_IP.fullmatch(iface) and re.search(r"[A-Za-z]", iface):
+                    egress_map.setdefault(fields[-2], iface)
+        return next_hops, [], egress_map
 
     if vendor == "cisco_xr":
         for hop in REG_CISCO_XR_VIA.findall(route_info):
             if hop not in next_hops:
                 next_hops.append(hop)
-        return next_hops, []
+        return next_hops, [], egress_map
 
     # cisco_nx / cisco_ios / arista
-    for hop in REG_CISCO_VIA.findall(route_info):
+    for hop, iface in REG_CISCO_VIA.findall(route_info):
         if hop not in next_hops:
             next_hops.append(hop)
-    return next_hops, []
+        if iface:
+            egress_map.setdefault(hop, iface)
+    return next_hops, [], egress_map
 
 
 def _resolve_h3c_vpn_recursive(ip, next_hops, vpn_next_hops):
@@ -235,6 +276,7 @@ def _resolve_xr_recursive(ip, vrf, dst, route_info, gate_cache, gate_lock):
     """cisco-xr 递归展开不在设备表内的下一跳，逐层批量查询"""
     pending = _parse_next_hops("cisco_xr", route_info, vrf)[0]
     next_hops = []
+    egress_map = {}
     visited = set(pending)
     depth = 0
     while pending and depth < XR_RECURSION_DEPTH:
@@ -261,7 +303,7 @@ def _resolve_xr_recursive(ip, vrf, dst, route_info, gate_cache, gate_lock):
                 if hop not in visited:
                     visited.add(hop)
                     pending.append(hop)
-    return next_hops
+    return next_hops, egress_map
 
 
 def _process_device(ip, nodes, dst, device_cache, interface_vrf_cache, route_cache, gate_cache, gate_lock):
@@ -275,13 +317,13 @@ def _process_device(ip, nodes, dst, device_cache, interface_vrf_cache, route_cac
     if not device_info:
         logger.warning("设备{}不在设备列表中，跳过路由查询".format(ip))
         for idx, _ in nodes:
-            results[idx] = ([], "")
+            results[idx] = ([], "", {})
         return results
     vendor = (device_info.get("vendor") or "").lower()
     if vendor not in IF_CMD_TEMPLATE:
         logger.warning("设备{}厂商[{}]不支持路由查询".format(ip, vendor))
         for idx, _ in nodes:
-            results[idx] = ([], "")
+            results[idx] = ([], "", {})
         return results
 
     # 1. 批量查询本设备尚未缓存的接口配置，解析各自 vrf
@@ -321,23 +363,23 @@ def _process_device(ip, nodes, dst, device_cache, interface_vrf_cache, route_cac
         outputs = _run_cmds(ip, vendor, cmds)
         for vrf, route_info in zip(need_vrfs, outputs):
             if route_info is None:
-                route_cache[(ip, vrf)] = ([], vrf)
+                route_cache[(ip, vrf)] = ([], vrf, {})
                 continue
             if vendor == "cisco_xr":
-                next_hops = _resolve_xr_recursive(ip, vrf, dst, route_info, gate_cache, gate_lock)
+                next_hops, egress_map = _resolve_xr_recursive(ip, vrf, dst, route_info, gate_cache, gate_lock)
             else:
-                next_hops, vpn_next_hops = _parse_next_hops(vendor, route_info, vrf)
+                next_hops, vpn_next_hops, egress_map = _parse_next_hops(vendor, route_info, vrf)
                 if vendor == "h3c" and vpn_next_hops:
                     next_hops = _resolve_h3c_vpn_recursive(ip, next_hops, vpn_next_hops)
-            route_cache[(ip, vrf)] = (next_hops, vrf)
+            route_cache[(ip, vrf)] = (next_hops, vrf, egress_map)
 
     for idx, _ in nodes:
         effective_vrf = node_vrf.get(idx)
         if effective_vrf is None:
-            results[idx] = ([], "")
+            results[idx] = ([], "", {})
         else:
-            cached_next_hops, cached_vrf = route_cache.get((ip, effective_vrf), ([], ""))
-            results[idx] = (list(cached_next_hops), cached_vrf)
+            cached_next_hops, cached_vrf, cached_egress = route_cache.get((ip, effective_vrf), ([], "", {}))
+            results[idx] = (list(cached_next_hops), cached_vrf, dict(cached_egress))
     return results
 
 
@@ -371,6 +413,7 @@ def _path_detect_impl(src, dst, operator="", progress_cb=None):
     interface_vrf_cache = {}
     route_cache = {}
     gate_cache = {}
+    egress_cache = {}
     gate_lock = threading.Lock()
 
     src_gates = _get_src_gates(src)
@@ -455,9 +498,25 @@ def _path_detect_impl(src, dst, operator="", progress_cb=None):
             # 3. 批量查询本层所有下一跳的归属设备
             all_next_hops = []
             for idx in range(len(level)):
-                next_hops, _ = node_results.get(idx, ([], ""))
+                next_hops, _, _ = node_results.get(idx, ([], "", {}))
                 all_next_hops.extend(next_hops)
             _get_gates_by_nexthops(all_next_hops, gate_cache, gate_lock)
+
+            # 3.5 路由回显未给出出接口时，用本设备 gates 网段匹配下一跳所属接口
+            egress_by_idx = {}
+            missing_by_device = {}
+            for idx, item in enumerate(level):
+                next_hops, _, egress_map = node_results.get(idx, ([], "", {}))
+                egress_by_idx[idx] = dict(egress_map)
+                missing = [nh for nh in next_hops if nh != "127.0.0.1" and nh not in egress_by_idx[idx]]
+                if missing:
+                    missing_by_device.setdefault(item["dev"]["ip"], set()).update(missing)
+            gate_egress_by_device = {}
+            for dev_ip, nhs in missing_by_device.items():
+                gate_egress_by_device[dev_ip] = _get_egress_by_gate(dev_ip, list(nhs), egress_cache)
+            for idx, item in enumerate(level):
+                for nh, iface in gate_egress_by_device.get(item["dev"]["ip"], {}).items():
+                    egress_by_idx[idx].setdefault(nh, iface)
 
             # 4. 组装图结构并生成下一层
             next_level = []
@@ -468,28 +527,31 @@ def _path_detect_impl(src, dst, operator="", progress_cb=None):
                 gate_switch = item["dev"]
                 vrf_info = item.get("vrf", "")
 
-                next_hops, _ = node_results.get(idx, ([], ""))
+                next_hops, _, _ = node_results.get(idx, ([], "", {}))
                 if "127.0.0.1" in next_hops:
                     next_hops.pop(next_hops.index("127.0.0.1"))
                 next_hop_num = gate_switch["hop"] + 1
                 progress_hop = max(progress_hop, next_hop_num)
+                egress_map = egress_by_idx.get(idx, {})
 
                 for next_hop in next_hops:
+                    # 出接口：优先路由回显，其次 gates 网段匹配，最后回退到进入本设备的接口
+                    egress_if = egress_map.get(next_hop) or gate_switch["if_name"]
                     with gate_lock:
                         devs_info = list(gate_cache.get(next_hop, []))
                     if len(devs_info) == 0:
                         # 下一跳未归属到已知设备，作为无 sysname 的节点挂链路
                         if _add_node(next_hop, "", next_hop_num):
                             progress_nodes.append(dict(nodes[next_hop]))
-                        link_key = (gate_switch["ip"], gate_switch["if_name"], next_hop, "")
-                        if _add_link(gate_switch["ip"], gate_switch["if_name"], next_hop, "", next_hop, next_hop_num):
+                        link_key = (gate_switch["ip"], egress_if, next_hop, "")
+                        if _add_link(gate_switch["ip"], egress_if, next_hop, "", next_hop, next_hop_num):
                             progress_links.append(dict(links[link_key]))
                         continue
                     for j in devs_info:
                         if _add_node(j["ip"], j["sysname"], next_hop_num):
                             progress_nodes.append(dict(nodes[j["ip"]]))
-                        link_key = (gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"])
-                        if _add_link(gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"],
+                        link_key = (gate_switch["ip"], egress_if, j["ip"], j["if_name"])
+                        if _add_link(gate_switch["ip"], egress_if, j["ip"], j["if_name"],
                                      next_hop, next_hop_num):
                             progress_links.append(dict(links[link_key]))
                         if next_hop_num > MAX_HOP:
