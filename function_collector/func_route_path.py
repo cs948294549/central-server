@@ -92,15 +92,15 @@ def _get_device_info(ip, cache):
 
 
 def _get_src_gates(src):
-    """查询源设备作为网关的接口列表（对应参考实现 getRGate）"""
+    """查询源 IP 所在网段的网关接口（对应参考实现 getRGate，gate 参数按 startip/endip 网段匹配）"""
     db = CollectDB()
     gate_list = db.getfulltextDeviceGates({
-        "ip": "^{}$".format(src),
+        "gate": src,
         "port_status": "1",
         "unlimit": "1",
     })
     if gate_list == "failed":
-        logger.error("查询源设备{}网关信息失败".format(src))
+        logger.error("查询源IP{}网关信息失败".format(src))
         return []
     return gate_list
 
