@@ -1,4 +1,6 @@
 import re
+import time
+import queue
 import logging
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -6,6 +8,7 @@ from collections import OrderedDict
 
 from lib_ssh.sshClient import run_ssh_command
 from tables.CollectDB import CollectDB
+from tables.RoutePathDB import RoutePathDB
 
 logger = logging.getLogger(__name__)
 
@@ -338,21 +341,31 @@ def _process_device(ip, nodes, dst, device_cache, interface_vrf_cache, route_cac
     return results
 
 
-def path_detect(src, dst):
+def _save_record(src, dst, result, operator=""):
+    """保存查询记录，失败不影响查询结果返回"""
+    try:
+        RoutePathDB().add_record(src, dst, result, operator)
+    except Exception as e:
+        logger.error("保存路由路径查询记录异常: {}".format(e))
+
+
+def _path_detect_impl(src, dst, operator="", progress_cb=None):
     """
     从源设备到目标 IP 逐跳追踪路由路径（参考 snmpcollector/func/searchRoute_ex.py 的 pathDetect）
 
     :param src: 源 IP（按 gates 网段匹配定位起始网关）
     :param dst: 目标 IP
-    :return: 每跳信息列表
-        [{ip, gateway, if_name, sysname, hop, nexthops, netxhopdev}, ...]
-        其中 gateway 为本跳设备 IP，ip 为进入本跳时所使用的上一跳网关 IP
+    :param operator: 查询人（写入查询记录）
+    :param progress_cb: 进度回调 progress_cb(new_nodes, new_links, hop)，每层完成后调用
+    :return: 图结构
+        {"nodes": [{ip, sysname, hop}], "links": [{source, source_if, target, target_if, nexthop, hop}]}
     """
     src = str(src).strip()
     dst = str(dst).strip()
     if not _is_ipv4(src) or not _is_ipv4(dst):
         logger.warning("path_detect 参数非法: src={}, dst={}".format(src, dst))
-        return []
+        _save_record(src, dst, {"nodes": [], "links": []}, operator)
+        return {"nodes": [], "links": []}
 
     device_cache = {}
     interface_vrf_cache = {}
@@ -362,7 +375,8 @@ def path_detect(src, dst):
 
     src_gates = _get_src_gates(src)
     if len(src_gates) == 0:
-        return []
+        _save_record(src, dst, {"nodes": [], "links": []}, operator)
+        return {"nodes": [], "links": []}
 
     level = []
     searched_list = set()
@@ -372,12 +386,17 @@ def path_detect(src, dst):
     links = {}
 
     def _add_node(ip, sysname, hop):
+        """返回 True 表示节点为新增或 hop 变小"""
         if ip not in nodes:
             nodes[ip] = {"ip": ip, "sysname": sysname or "", "hop": hop}
-        elif hop < nodes[ip]["hop"]:
+            return True
+        if hop < nodes[ip]["hop"]:
             nodes[ip]["hop"] = hop
+            return True
+        return False
 
     def _add_link(source, source_if, target, target_if, nexthop, hop):
+        """返回 True 表示链路为新增或 hop 变小"""
         key = (source, source_if, target, target_if)
         if key not in links:
             links[key] = {
@@ -388,9 +407,13 @@ def path_detect(src, dst):
                 "nexthop": nexthop,
                 "hop": hop,
             }
-        elif hop < links[key]["hop"]:
+            return True
+        if hop < links[key]["hop"]:
             links[key]["hop"] = hop
+            return True
+        return False
 
+    init_nodes = []
     for gate in src_gates:
         dev = {
             "ip": gate["ip"],
@@ -403,8 +426,11 @@ def path_detect(src, dst):
         if key in searched_list:
             continue
         searched_list.add(key)
-        _add_node(dev["ip"], dev["sysname"], 1)
+        if _add_node(dev["ip"], dev["sysname"], 1):
+            init_nodes.append(dict(nodes[dev["ip"]]))
         level.append({"dev": dev, "vrf": ""})
+    if progress_cb and init_nodes:
+        progress_cb(init_nodes, [], 1)
 
     with ThreadPoolExecutor(max_workers=DEVICE_WORKERS) as executor:
         while len(level) > 0:
@@ -435,6 +461,9 @@ def path_detect(src, dst):
 
             # 4. 组装图结构并生成下一层
             next_level = []
+            progress_nodes = []
+            progress_links = []
+            progress_hop = 0
             for idx, item in enumerate(level):
                 gate_switch = item["dev"]
                 vrf_info = item.get("vrf", "")
@@ -443,19 +472,26 @@ def path_detect(src, dst):
                 if "127.0.0.1" in next_hops:
                     next_hops.pop(next_hops.index("127.0.0.1"))
                 next_hop_num = gate_switch["hop"] + 1
+                progress_hop = max(progress_hop, next_hop_num)
 
                 for next_hop in next_hops:
                     with gate_lock:
                         devs_info = list(gate_cache.get(next_hop, []))
                     if len(devs_info) == 0:
                         # 下一跳未归属到已知设备，作为无 sysname 的节点挂链路
-                        _add_node(next_hop, "", next_hop_num)
-                        _add_link(gate_switch["ip"], gate_switch["if_name"], next_hop, "", next_hop, next_hop_num)
+                        if _add_node(next_hop, "", next_hop_num):
+                            progress_nodes.append(dict(nodes[next_hop]))
+                        link_key = (gate_switch["ip"], gate_switch["if_name"], next_hop, "")
+                        if _add_link(gate_switch["ip"], gate_switch["if_name"], next_hop, "", next_hop, next_hop_num):
+                            progress_links.append(dict(links[link_key]))
                         continue
                     for j in devs_info:
-                        _add_node(j["ip"], j["sysname"], next_hop_num)
-                        _add_link(gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"],
-                                  next_hop, next_hop_num)
+                        if _add_node(j["ip"], j["sysname"], next_hop_num):
+                            progress_nodes.append(dict(nodes[j["ip"]]))
+                        link_key = (gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"])
+                        if _add_link(gate_switch["ip"], gate_switch["if_name"], j["ip"], j["if_name"],
+                                     next_hop, next_hop_num):
+                            progress_links.append(dict(links[link_key]))
                         if next_hop_num > MAX_HOP:
                             continue
                         key = (j["ip"], j["if_name"])
@@ -471,8 +507,149 @@ def path_detect(src, dst):
                         }
                         next_level.append({"dev": dev, "vrf": vrf_info})
 
+            if progress_cb and (progress_nodes or progress_links):
+                progress_cb(progress_nodes, progress_links, progress_hop)
             level = next_level
 
     node_list = sorted(nodes.values(), key=lambda x: (x["hop"], x["ip"]))
     link_list = sorted(links.values(), key=lambda x: (x["hop"], x["source"], x["source_if"], x["target"], x["target_if"]))
-    return {"nodes": node_list, "links": link_list}
+    result = {"nodes": node_list, "links": link_list}
+    _save_record(src, dst, result, operator)
+    return result
+
+
+# 进程内进行中的查询：{(src, dst): {"event", "start", "result"}}
+_inflight = {}
+_inflight_lock = threading.Lock()
+INFLIGHT_TIMEOUT = 60
+
+
+def path_detect(src, dst, operator=""):
+    """
+    查询入口：同一 (src, dst) 的并发请求只真正执行一次，其余请求等待并共享结果
+    仅真正执行的请求会写入 route_path_record
+    """
+    src = str(src).strip()
+    dst = str(dst).strip()
+    key = (src, dst)
+
+    with _inflight_lock:
+        entry = _inflight.get(key)
+        # 超过 INFLIGHT_TIMEOUT 的残留任务视为失效，允许重新发起
+        if entry is not None and time.time() - entry["start"] > INFLIGHT_TIMEOUT:
+            entry = None
+        if entry is None:
+            entry = {
+                "event": threading.Event(),
+                "start": time.time(),
+                "result": None,
+            }
+            _inflight[key] = entry
+            is_owner = True
+        else:
+            is_owner = False
+
+    if not is_owner:
+        logger.info("路由路径查询{}已在进行中，等待共享结果".format(key))
+        finished = entry["event"].wait(timeout=INFLIGHT_TIMEOUT)
+        if not finished or entry["result"] is None:
+            logger.warning("路由路径查询{}等待超时或失败".format(key))
+            return {"nodes": [], "links": []}
+        result = entry["result"]
+        return {"nodes": list(result.get("nodes", [])), "links": list(result.get("links", []))}
+
+    try:
+        result = _path_detect_impl(src, dst, operator)
+        entry["result"] = result
+        return result
+    finally:
+        with _inflight_lock:
+            if _inflight.get(key) is entry:
+                _inflight.pop(key, None)
+        entry["event"].set()
+
+
+def path_detect_stream(src, dst, operator=""):
+    """
+    流式查询入口：逐层返回新增节点/链路，最后返回全量结果
+    产出事件 dict：
+      {"type": "start", "src", "dst"}
+      {"type": "progress", "hop", "nodes": [...新增/更新节点...], "links": [...新增/更新链路...]}
+      {"type": "done", "nodes": [...全量...], "links": [...全量...]}
+      {"type": "error", "message": "..."}
+    与 path_detect 共用 _inflight 去重：相同 (src, dst) 已在查询中时等待共享结果
+    """
+    src = str(src).strip()
+    dst = str(dst).strip()
+    key = (src, dst)
+
+    if not _is_ipv4(src) or not _is_ipv4(dst):
+        logger.warning("path_detect_stream 参数非法: src={}, dst={}".format(src, dst))
+        _save_record(src, dst, {"nodes": [], "links": []}, operator)
+        yield {"type": "start", "src": src, "dst": dst}
+        yield {"type": "done", "nodes": [], "links": []}
+        return
+
+    with _inflight_lock:
+        entry = _inflight.get(key)
+        if entry is not None and time.time() - entry["start"] > INFLIGHT_TIMEOUT:
+            entry = None
+        if entry is None:
+            entry = {
+                "event": threading.Event(),
+                "start": time.time(),
+                "result": None,
+            }
+            _inflight[key] = entry
+            is_owner = True
+        else:
+            is_owner = False
+
+    yield {"type": "start", "src": src, "dst": dst}
+
+    if not is_owner:
+        logger.info("路由路径流式查询{}已在进行中，等待共享结果".format(key))
+        yield {"type": "waiting", "message": "该查询正在进行中，等待结果"}
+        finished = entry["event"].wait(timeout=INFLIGHT_TIMEOUT)
+        if not finished or entry["result"] is None:
+            yield {"type": "error", "message": "查询等待超时或失败"}
+            return
+        result = entry["result"]
+        yield {"type": "done", "nodes": result.get("nodes", []), "links": result.get("links", [])}
+        return
+
+    event_queue = queue.Queue()
+
+    def _progress_cb(new_nodes, new_links, hop):
+        event_queue.put({
+            "type": "progress",
+            "hop": hop,
+            "nodes": new_nodes,
+            "links": new_links,
+        })
+
+    def _worker():
+        try:
+            result = _path_detect_impl(src, dst, operator, progress_cb=_progress_cb)
+            entry["result"] = result
+            event_queue.put({"type": "done", "nodes": result.get("nodes", []), "links": result.get("links", [])})
+        except Exception as e:
+            logger.error("路由路径流式查询异常: {}".format(e))
+            event_queue.put({"type": "error", "message": str(e)})
+        finally:
+            with _inflight_lock:
+                if _inflight.get(key) is entry:
+                    _inflight.pop(key, None)
+            entry["event"].set()
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+    while True:
+        try:
+            event = event_queue.get(timeout=15)
+        except queue.Empty:
+            yield {"type": "heartbeat"}
+            continue
+        yield event
+        if event.get("type") in ("done", "error"):
+            break

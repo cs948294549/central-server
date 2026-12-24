@@ -1242,6 +1242,29 @@ CREATE TABLE agent_interactions (
     INDEX idx_trace_id (trace_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='Agent 交互记录表';
 
+
+-- ------------------------------------------------------------
+-- 7. route_path_record: 路由路径查询记录表
+--    每次 path_detect 查询都落一条记录，nodes/links 存图结构 JSON
+-- ------------------------------------------------------------
+DROP TABLE IF EXISTS route_path_record;
+CREATE TABLE route_path_record (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY COMMENT '记录ID',
+
+    src VARCHAR(64) NOT NULL COMMENT '源IP',
+    dst VARCHAR(64) NOT NULL COMMENT '目标IP',
+    nodes LONGTEXT NULL COMMENT '节点JSON: [{ip, sysname, hop}]',
+    links LONGTEXT NULL COMMENT '链路JSON: [{source, source_if, target, target_if, nexthop, hop}]',
+    node_count INT NOT NULL DEFAULT 0 COMMENT '节点数量',
+    link_count INT NOT NULL DEFAULT 0 COMMENT '链路数量',
+    operator VARCHAR(100) DEFAULT NULL COMMENT '查询人',
+
+    created_at VARCHAR(10) NOT NULL COMMENT '查询时间(10位时间戳)',
+
+    INDEX idx_src_dst (src, dst),
+    INDEX idx_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='路由路径查询记录表';
+
 -- ============================================
 -- 数据库初始化完成
 -- ============================================
