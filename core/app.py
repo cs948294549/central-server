@@ -31,6 +31,7 @@ from api.api_poap import poap_bp
 from api.api_arch_template import arch_template_bp
 from api.api_dedicated_line import dedicated_line_bp
 from api.api_l3 import l3_bp
+from api.api_idc import idc_bp
 
 # 导入 SSH 终端蓝图
 from api.websocket_ssh_bp import websocket_ssh_bp
@@ -96,6 +97,7 @@ def create_app():
     app.register_blueprint(arch_template_bp)
     app.register_blueprint(dedicated_line_bp)
     app.register_blueprint(l3_bp)
+    app.register_blueprint(idc_bp)
 
     # 注册 SSH 终端蓝图
     app.register_blueprint(websocket_ssh_bp)
