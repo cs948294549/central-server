@@ -9,8 +9,7 @@ logger = logging.getLogger(__name__)
 
 def get_model_list(data=None):
     try:
-        db = IdcDB()
-        result = db.get_model_list()
+        result = IdcDB().get_model_list()
         if result == "failed":
             return fail("查询型号列表失败", 500)
         return ok(result)
@@ -40,15 +39,14 @@ def save_model(data):
     if rated_power is None or rated_power < 0 or rated_power > 100000:
         return fail("额定功率需在 0~100000W 之间")
     try:
-        db = IdcDB()
         editing = None
         if model_id:
-            editing = db.get_model_by_id(model_id)
+            editing = IdcDB().get_model_by_id(model_id)
             if editing == "failed":
                 return fail("查询型号失败", 500)
             if not editing:
                 return not_found("型号不存在")
-        dup = db.get_model_by_name(name, exclude_id=model_id)
+        dup = IdcDB().get_model_by_name(name, exclude_id=model_id)
         if dup == "failed":
             return fail("校验型号名称失败", 500)
         if dup:
@@ -62,19 +60,19 @@ def save_model(data):
             "rated_power_w": rated_power
         }
         if editing:
-            ref = db.count_devices_by_model(model_id)
+            ref = IdcDB().count_devices_by_model(model_id)
             if ref == "failed":
                 return fail("校验型号引用数失败", 500)
             if ref > 0 and u_size != int(editing.get("u_size") or 0):
                 return fail("该型号已被 %d 台设备引用，不能修改占用 U 数" % ref)
-            res = db.update_model(payload)
+            res = IdcDB().update_model(payload)
             if res == "failed":
                 return fail("保存型号失败", 500)
-            return ok(db.get_model_by_id(model_id), "保存成功")
-        new_id = db.add_model(payload)
+            return ok(IdcDB().get_model_by_id(model_id), "保存成功")
+        new_id = IdcDB().add_model(payload)
         if new_id == "failed":
             return fail("保存型号失败", 500)
-        return ok(db.get_model_by_id(new_id), "保存成功")
+        return ok(IdcDB().get_model_by_id(new_id), "保存成功")
     except Exception as err:
         logger.error("save_model error: %s", err)
         return fail("保存型号失败", 500)
@@ -85,18 +83,17 @@ def delete_model(data):
     if not model_id:
         return fail("型号 id 不合法")
     try:
-        db = IdcDB()
-        model = db.get_model_by_id(model_id)
+        model = IdcDB().get_model_by_id(model_id)
         if model == "failed":
             return fail("查询型号失败", 500)
         if not model:
             return not_found("型号不存在")
-        ref = db.count_devices_by_model(model_id)
+        ref = IdcDB().count_devices_by_model(model_id)
         if ref == "failed":
             return fail("校验型号引用数失败", 500)
         if ref > 0:
             return fail("该型号已被 %d 台设备引用，无法删除" % ref)
-        db.delete_model(model_id)
+        IdcDB().delete_model(model_id)
         return ok(True, "删除成功")
     except Exception as err:
         logger.error("delete_model error: %s", err)

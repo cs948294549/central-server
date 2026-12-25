@@ -10,7 +10,7 @@ from function_idc.common import (
 logger = logging.getLogger(__name__)
 
 
-def _validate_grid(db, mod, x, y, exclude_cabinet_id=None):
+def _validate_grid(mod, x, y, exclude_cabinet_id=None):
     if x is None and y is None:
         return None
     if x is None or y is None:
@@ -21,7 +21,7 @@ def _validate_grid(db, mod, x, y, exclude_cabinet_id=None):
     rows = mod.get("grid_rows", 10)
     if x >= cols or y >= rows:
         return "位置超出模块网格（%d × %d）" % (cols, rows)
-    occupied = db.get_cabinet_by_grid(mod["module_id"], x, y, exclude_id=exclude_cabinet_id)
+    occupied = IdcDB().get_cabinet_by_grid(mod["module_id"], x, y, exclude_id=exclude_cabinet_id)
     if occupied == "failed":
         return "校验机柜位置失败"
     if occupied:
@@ -34,8 +34,7 @@ def get_cabinet_list(data=None):
     module_id = to_int(data.get("module_id"))
     room_id = to_int(data.get("room_id"))
     try:
-        db = IdcDB()
-        result = db.get_cabinet_list(module_id=module_id, room_id=room_id)
+        result = IdcDB().get_cabinet_list(module_id=module_id, room_id=room_id)
         if result == "failed":
             return fail("查询机柜列表失败", 500)
         return ok(result)
@@ -49,13 +48,12 @@ def get_cabinet_detail(data):
     if not cabinet_id:
         return fail("机柜 id 不合法")
     try:
-        db = IdcDB()
-        cab = db.get_cabinet_by_id(cabinet_id)
+        cab = IdcDB().get_cabinet_by_id(cabinet_id)
         if cab == "failed":
             return fail("查询机柜失败", 500)
         if not cab:
             return not_found("机柜不存在")
-        devices = db.get_cabinet_devices(cabinet_id)
+        devices = IdcDB().get_cabinet_devices(cabinet_id)
         if devices == "failed":
             return fail("查询机柜设备失败", 500)
         free_ranges = calc_free_ranges(devices, cab.get("u_height", 0))
@@ -91,20 +89,19 @@ def save_cabinet(data):
     x = None if data.get("grid_x") in (None, "") else to_int(data.get("grid_x"))
     y = None if data.get("grid_y") in (None, "") else to_int(data.get("grid_y"))
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
             return fail("所属模块不存在")
         editing = None
         if cabinet_id:
-            editing = db.get_cabinet_by_id(cabinet_id)
+            editing = IdcDB().get_cabinet_by_id(cabinet_id)
             if editing == "failed":
                 return fail("查询机柜失败", 500)
             if not editing:
                 return not_found("机柜不存在")
-        dup = db.get_cabinet_by_no(module_id, no, exclude_id=cabinet_id)
+        dup = IdcDB().get_cabinet_by_no(module_id, no, exclude_id=cabinet_id)
         if dup == "failed":
             return fail("校验机柜编号失败", 500)
         if dup:
@@ -116,11 +113,11 @@ def save_cabinet(data):
             rated_power = to_int(rated_power)
         if rated_power is None or rated_power < 0 or rated_power > 100000:
             return fail("额定功率需在 0~100000W 之间")
-        grid_err = _validate_grid(db, mod, x, y, exclude_cabinet_id=cabinet_id)
+        grid_err = _validate_grid(mod, x, y, exclude_cabinet_id=cabinet_id)
         if grid_err:
             return fail(grid_err)
         if editing:
-            devices = db.get_cabinet_devices(cabinet_id)
+            devices = IdcDB().get_cabinet_devices(cabinet_id)
             if devices == "failed":
                 return fail("查询机柜设备失败", 500)
             max_end = max([d.get("end_u") or 0 for d in devices] or [0])
@@ -143,15 +140,15 @@ def save_cabinet(data):
         if editing:
             pos_changed = (editing.get("grid_x") != x or editing.get("grid_y") != y
                            or editing.get("orientation") != orientation)
-            res = db.update_cabinet(payload, bump_layout=pos_changed)
+            res = IdcDB().update_cabinet(payload, bump_layout=pos_changed)
             if res == "failed":
                 return fail("保存机柜失败", 500)
-            return ok(db.get_cabinet_by_id(cabinet_id), "保存成功")
-        new_id = db.add_cabinet(payload)
+            return ok(IdcDB().get_cabinet_by_id(cabinet_id), "保存成功")
+        new_id = IdcDB().add_cabinet(payload)
         if new_id == "failed":
             return fail("保存机柜失败", 500)
-        db.bump_layout_version(module_id)
-        return ok(db.get_cabinet_by_id(new_id), "保存成功")
+        IdcDB().bump_layout_version(module_id)
+        return ok(IdcDB().get_cabinet_by_id(new_id), "保存成功")
     except Exception as err:
         logger.error("save_cabinet error: %s", err)
         return fail("保存机柜失败", 500)
@@ -162,18 +159,17 @@ def delete_cabinet(data):
     if not cabinet_id:
         return fail("机柜 id 不合法")
     try:
-        db = IdcDB()
-        cab = db.get_cabinet_by_id(cabinet_id)
+        cab = IdcDB().get_cabinet_by_id(cabinet_id)
         if cab == "failed":
             return fail("查询机柜失败", 500)
         if not cab:
             return not_found("机柜不存在")
-        count = db.count_cabinet_devices(cabinet_id)
+        count = IdcDB().count_cabinet_devices(cabinet_id)
         if count == "failed":
             return fail("校验机柜设备失败", 500)
         if count > 0:
             return fail("机柜内还有 %d 台在架设备，请先下架" % count)
-        res = db.delete_cabinet(cabinet_id, bump_layout=True)
+        res = IdcDB().delete_cabinet(cabinet_id, bump_layout=True)
         if res == "failed":
             return fail("删除机柜失败", 500)
         return ok(True, "删除成功")
@@ -190,13 +186,12 @@ def get_cabinet_free_u(data):
     u_size = to_int(data.get("u_size")) or 0
     exclude_id = to_int(data.get("exclude_device_id"))
     try:
-        db = IdcDB()
-        cab = db.get_cabinet_by_id(cabinet_id)
+        cab = IdcDB().get_cabinet_by_id(cabinet_id)
         if cab == "failed":
             return fail("查询机柜失败", 500)
         if not cab:
             return not_found("机柜不存在")
-        devices = db.get_cabinet_devices(cabinet_id)
+        devices = IdcDB().get_cabinet_devices(cabinet_id)
         if devices == "failed":
             return fail("查询机柜设备失败", 500)
         result = {

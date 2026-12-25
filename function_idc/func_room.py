@@ -11,8 +11,7 @@ logger = logging.getLogger(__name__)
 
 def get_room_list(data=None):
     try:
-        db = IdcDB()
-        result = db.get_room_list()
+        result = IdcDB().get_room_list()
         if result == "failed":
             return fail("查询机房列表失败", 500)
         return ok(result)
@@ -26,8 +25,7 @@ def get_room_detail(data):
     if not room_id:
         return fail("机房 id 不合法")
     try:
-        db = IdcDB()
-        room = db.get_room_by_id(room_id)
+        room = IdcDB().get_room_by_id(room_id)
         if room == "failed":
             return fail("查询机房失败", 500)
         if not room:
@@ -48,14 +46,13 @@ def save_room(data):
     if not room_name:
         return fail("机房名称不能为空")
     try:
-        db = IdcDB()
         if room_id:
-            editing = db.get_room_by_id(room_id)
+            editing = IdcDB().get_room_by_id(room_id)
             if editing == "failed":
                 return fail("查询机房失败", 500)
             if not editing:
                 return not_found("机房不存在")
-        dup = db.get_room_by_code(room_code, exclude_id=room_id)
+        dup = IdcDB().get_room_by_code(room_code, exclude_id=room_id)
         if dup == "failed":
             return fail("校验机房编码失败", 500)
         if dup:
@@ -69,14 +66,14 @@ def save_room(data):
             "remark": data.get("remark") or ""
         }
         if room_id:
-            res = db.update_room(payload)
+            res = IdcDB().update_room(payload)
             if res == "failed":
                 return fail("保存机房失败", 500)
-            return ok(db.get_room_by_id(room_id), "保存成功")
-        new_id = db.add_room(payload)
+            return ok(IdcDB().get_room_by_id(room_id), "保存成功")
+        new_id = IdcDB().add_room(payload)
         if new_id == "failed":
             return fail("保存机房失败", 500)
-        return ok(db.get_room_by_id(new_id), "保存成功")
+        return ok(IdcDB().get_room_by_id(new_id), "保存成功")
     except Exception as err:
         logger.error("save_room error: %s", err)
         return fail("保存机房失败", 500)
@@ -87,18 +84,17 @@ def delete_room(data):
     if not room_id:
         return fail("机房 id 不合法")
     try:
-        db = IdcDB()
-        room = db.get_room_by_id(room_id)
+        room = IdcDB().get_room_by_id(room_id)
         if room == "failed":
             return fail("查询机房失败", 500)
         if not room:
             return not_found("机房不存在")
-        count = db.count_room_devices(room_id)
+        count = IdcDB().count_room_devices(room_id)
         if count == "failed":
             return fail("校验机房设备失败", 500)
         if count > 0:
             return fail("机房内还有 %d 台在架设备，请先下架" % count)
-        res = db.delete_room(room_id)
+        res = IdcDB().delete_room(room_id)
         if res == "failed":
             return fail("删除机房失败", 500)
         return ok(True, "删除成功")
@@ -112,8 +108,7 @@ def delete_room(data):
 def get_module_list(data=None):
     room_id = to_int((data or {}).get("room_id"))
     try:
-        db = IdcDB()
-        result = db.get_module_list(room_id=room_id)
+        result = IdcDB().get_module_list(room_id=room_id)
         if result == "failed":
             return fail("查询模块列表失败", 500)
         return ok(result)
@@ -127,8 +122,7 @@ def get_module_detail(data):
     if not module_id:
         return fail("模块 id 不合法")
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
@@ -158,26 +152,25 @@ def save_module(data):
     if rows is None or rows < 5 or rows > 100:
         return fail("布局行数需在 5~100 之间")
     try:
-        db = IdcDB()
-        room = db.get_room_by_id(room_id)
+        room = IdcDB().get_room_by_id(room_id)
         if room == "failed":
             return fail("查询机房失败", 500)
         if not room:
             return fail("所属机房不存在")
         editing = None
         if module_id:
-            editing = db.get_module_by_id(module_id)
+            editing = IdcDB().get_module_by_id(module_id)
             if editing == "failed":
                 return fail("查询模块失败", 500)
             if not editing:
                 return not_found("模块不存在")
-        dup = db.get_module_by_code(room_id, code, exclude_id=module_id)
+        dup = IdcDB().get_module_by_code(room_id, code, exclude_id=module_id)
         if dup == "failed":
             return fail("校验模块编码失败", 500)
         if dup:
             return conflict("机房内已存在模块编码 %s" % code)
         if editing:
-            cabinets = db.get_cabinet_list(module_id=module_id)
+            cabinets = IdcDB().get_cabinet_list(module_id=module_id)
             if cabinets == "failed":
                 return fail("查询模块机柜失败", 500)
             for cab in cabinets:
@@ -202,14 +195,14 @@ def save_module(data):
             "remark": data.get("remark") or ""
         }
         if module_id:
-            res = db.update_module(payload)
+            res = IdcDB().update_module(payload)
             if res == "failed":
                 return fail("保存模块失败", 500)
-            return ok(db.get_module_by_id(module_id), "保存成功")
-        new_id = db.add_module(payload)
+            return ok(IdcDB().get_module_by_id(module_id), "保存成功")
+        new_id = IdcDB().add_module(payload)
         if new_id == "failed":
             return fail("保存模块失败", 500)
-        return ok(db.get_module_by_id(new_id), "保存成功")
+        return ok(IdcDB().get_module_by_id(new_id), "保存成功")
     except Exception as err:
         logger.error("save_module error: %s", err)
         return fail("保存模块失败", 500)
@@ -220,18 +213,17 @@ def delete_module(data):
     if not module_id:
         return fail("模块 id 不合法")
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
             return not_found("模块不存在")
-        count = db.count_module_devices(module_id)
+        count = IdcDB().count_module_devices(module_id)
         if count == "failed":
             return fail("校验模块设备失败", 500)
         if count > 0:
             return fail("模块内还有 %d 台在架设备，请先下架" % count)
-        res = db.delete_module(module_id)
+        res = IdcDB().delete_module(module_id)
         if res == "failed":
             return fail("删除模块失败", 500)
         return ok(True, "删除成功")
@@ -245,16 +237,15 @@ def get_module_layout(data):
     if not module_id:
         return fail("模块 id 不合法")
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
             return not_found("模块不存在")
-        cabinets = db.get_cabinet_list(module_id=module_id)
+        cabinets = IdcDB().get_cabinet_list(module_id=module_id)
         if cabinets == "failed":
             return fail("查询机柜失败", 500)
-        room = db.get_room_by_id(mod.get("room_id")) if mod.get("room_id") else None
+        room = IdcDB().get_room_by_id(mod.get("room_id")) if mod.get("room_id") else None
         if room == "failed":
             room = None
         return ok({
@@ -282,13 +273,12 @@ def save_module_layout(data):
     if not isinstance(items, list):
         return fail("机柜布局数据格式错误")
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
             return not_found("模块不存在")
-        cabinets = db.get_cabinet_list(module_id=module_id)
+        cabinets = IdcDB().get_cabinet_list(module_id=module_id)
         if cabinets == "failed":
             return fail("查询机柜失败", 500)
         cab_map = {c["cabinet_id"]: c for c in cabinets}
@@ -341,7 +331,7 @@ def save_module_layout(data):
             if key in proposed:
                 return fail("位置（第 %d 列，第 %d 行）已被机柜 %s 占用" % (
                     cab["grid_x"] + 1, cab["grid_y"] + 1, cab["cabinet_no"]))
-        result = db.save_layout(module_id, layout_version, normalized)
+        result = IdcDB().save_layout(module_id, layout_version, normalized)
         if result == "not_found":
             return not_found("模块不存在")
         if result == "conflict":
@@ -359,16 +349,15 @@ def get_module_overview(data):
     if not module_id:
         return fail("模块 id 不合法")
     try:
-        db = IdcDB()
-        mod = db.get_module_by_id(module_id)
+        mod = IdcDB().get_module_by_id(module_id)
         if mod == "failed":
             return fail("查询模块失败", 500)
         if not mod:
             return not_found("模块不存在")
-        cabinets = db.get_cabinet_list(module_id=module_id)
+        cabinets = IdcDB().get_cabinet_list(module_id=module_id)
         if cabinets == "failed":
             return fail("查询机柜失败", 500)
-        devices = db.get_devices_by_module(module_id)
+        devices = IdcDB().get_devices_by_module(module_id)
         if devices == "failed":
             return fail("查询设备失败", 500)
         dev_map = {}
@@ -399,7 +388,7 @@ def get_module_overview(data):
                 "grid_x": key if vertical else None,
                 "cabinets": row_map[key]
             })
-        room = db.get_room_by_id(mod.get("room_id")) if mod.get("room_id") else None
+        room = IdcDB().get_room_by_id(mod.get("room_id")) if mod.get("room_id") else None
         if room == "failed":
             room = None
         return ok({

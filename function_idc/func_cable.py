@@ -12,8 +12,7 @@ END_TYPES = ("device", "odf", "other")
 
 def get_cable_list(data=None):
     try:
-        db = IdcDB()
-        result = db.get_cable_list(data or {})
+        result = IdcDB().get_cable_list(data or {})
         if result == "failed":
             return fail("查询线缆列表失败", 500)
         return ok(result)
@@ -26,8 +25,7 @@ def get_cable_summary(data=None):
     data = dict(data or {})
     data.pop("status", None)
     try:
-        db = IdcDB()
-        cables = db.get_cable_list(data)
+        cables = IdcDB().get_cable_list(data)
         if cables == "failed":
             return fail("查询线缆汇总失败", 500)
         summary = {"total": len(cables), "pre_deploy": 0, "deployed": 0, "pre_remove": 0}
@@ -50,8 +48,7 @@ def get_cable_detail(data):
     if not cable_id:
         return fail("线缆 id 不合法")
     try:
-        db = IdcDB()
-        cable = db.get_cable_by_id(cable_id)
+        cable = IdcDB().get_cable_by_id(cable_id)
         if cable == "failed":
             return fail("查询线缆失败", 500)
         if not cable:
@@ -62,7 +59,7 @@ def get_cable_detail(data):
         return fail("查询线缆失败", 500)
 
 
-def _normalize_endpoint(db, data, prefix, label):
+def _normalize_endpoint(data, prefix, label):
     end_type = data.get(prefix + "_end_type") or "device"
     if end_type not in END_TYPES:
         return None, "%s类型不合法" % label
@@ -73,7 +70,7 @@ def _normalize_endpoint(db, data, prefix, label):
         device_id = to_int(data.get(prefix + "_device_id"))
         if not device_id:
             return None, "%s设备不存在" % label
-        dev = db.get_device_by_id(device_id)
+        dev = IdcDB().get_device_by_id(device_id)
         if dev == "failed":
             return None, "查询%s设备失败" % label
         if not dev:
@@ -104,24 +101,23 @@ def save_cable(data):
     if cable_type not in CABLE_TYPES:
         return fail("请选择线缆类型")
     try:
-        db = IdcDB()
         editing = None
         if cable_id:
-            editing = db.get_cable_by_id(cable_id)
+            editing = IdcDB().get_cable_by_id(cable_id)
             if editing == "failed":
                 return fail("查询线缆失败", 500)
             if not editing:
                 return not_found("线缆不存在")
         if cable_no:
-            dup = db.get_cable_by_no(cable_no, exclude_id=cable_id)
+            dup = IdcDB().get_cable_by_no(cable_no, exclude_id=cable_id)
             if dup == "failed":
                 return fail("校验线缆编号失败", 500)
             if dup:
                 return conflict("线缆编号 %s 已存在" % cable_no)
-        a, err = _normalize_endpoint(db, data, "a", "A端")
+        a, err = _normalize_endpoint(data, "a", "A端")
         if err:
             return fail(err)
-        b, err = _normalize_endpoint(db, data, "b", "B端")
+        b, err = _normalize_endpoint(data, "b", "B端")
         if err:
             return fail(err)
         if _same_endpoint(a, b):
@@ -152,19 +148,19 @@ def save_cable(data):
             "remark": data.get("remark") or ""
         }
         if editing:
-            res = db.update_cable(payload)
+            res = IdcDB().update_cable(payload)
             if res == "failed":
                 return fail("保存线缆失败", 500)
-            return ok(db.get_cable_by_id(cable_id), "保存成功")
+            return ok(IdcDB().get_cable_by_id(cable_id), "保存成功")
         status = data.get("status")
         status = 1 if status in (None, "") else to_int(status)
         if status not in (1, 2, 3):
             return fail("线缆状态不合法")
         payload["status"] = status
-        new_id = db.add_cable(payload)
+        new_id = IdcDB().add_cable(payload)
         if new_id == "failed":
             return fail("保存线缆失败", 500)
-        return ok(db.get_cable_by_id(new_id), "保存成功")
+        return ok(IdcDB().get_cable_by_id(new_id), "保存成功")
     except Exception as err:
         logger.error("save_cable error: %s", err)
         return fail("保存线缆失败", 500)
@@ -175,15 +171,14 @@ def delete_cable(data):
     if not cable_id:
         return fail("线缆 id 不合法")
     try:
-        db = IdcDB()
-        cable = db.get_cable_by_id(cable_id)
+        cable = IdcDB().get_cable_by_id(cable_id)
         if cable == "failed":
             return fail("查询线缆失败", 500)
         if not cable:
             return not_found("线缆不存在")
         if int(cable.get("status") or 0) in (2, 3):
             return fail("线缆已布放或待拆除，请先预拆除并确认拆除")
-        db.delete_cable(cable_id)
+        IdcDB().delete_cable(cable_id)
         return ok(True, "删除成功")
     except Exception as err:
         logger.error("delete_cable error: %s", err)
@@ -195,15 +190,14 @@ def _transition(data, from_status, to_status):
     if not cable_id:
         return fail("线缆 id 不合法")
     try:
-        db = IdcDB()
-        res = db.transition_cable(cable_id, from_status, to_status)
+        res = IdcDB().transition_cable(cable_id, from_status, to_status)
         if res == "not_found":
             return not_found("线缆不存在")
         if res == "invalid":
             return fail("当前线缆状态不允许该操作")
         if res == "failed":
             return fail("操作失败", 500)
-        return ok(db.get_cable_by_id(cable_id), "操作成功")
+        return ok(IdcDB().get_cable_by_id(cable_id), "操作成功")
     except Exception as err:
         logger.error("cable transition error: %s", err)
         return fail("操作失败", 500)
@@ -226,8 +220,7 @@ def confirm_remove(data):
     if not cable_id:
         return fail("线缆 id 不合法")
     try:
-        db = IdcDB()
-        res = db.confirm_remove_cable(cable_id)
+        res = IdcDB().confirm_remove_cable(cable_id)
         if res == "not_found":
             return not_found("线缆不存在")
         if res == "invalid":
