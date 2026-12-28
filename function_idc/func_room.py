@@ -147,10 +147,10 @@ def save_module(data):
         return fail("模块编码不能为空")
     if not name:
         return fail("模块名称不能为空")
-    if cols is None or cols < 5 or cols > 100:
-        return fail("布局列数需在 5~100 之间")
-    if rows is None or rows < 5 or rows > 100:
-        return fail("布局行数需在 5~100 之间")
+    if cols is None or cols < 1 or cols > 100:
+        return fail("布局列数需在 1~100 之间")
+    if rows is None or rows < 1 or rows > 100:
+        return fail("布局行数需在 1~100 之间")
     try:
         room = IdcDB().get_room_by_id(room_id)
         if room == "failed":

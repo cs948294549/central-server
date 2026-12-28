@@ -64,6 +64,22 @@ tasks:
     schedule: "15 1 * * *"  # 每天凌晨1:15执行
     description: "同步腾讯云/火山云VPC网段到IPAM网段表（火山云含子网网段，跳过名单见任务内 SKIP_CIDRS）"
     enabled: true
+  # SABase 服务器信息与 U 位同步到待录入设备表
+  - id: sync_sabase_position
+    type: cron
+    module: tasks.sync_sabase_position
+    function: run
+    schedule: "23 * * * *"  # 每小时 23 分执行
+    description: "读取 SABase servers 表，按机柜映射把服务器基本信息与位置（机房/机柜/是否在用/U位/高度）直接同步到设备台账 idc_device"
+    enabled: false
+  # Ocean/CMDB 网络设备未录入的生成待录入设备请求
+  - id: sync_cmdb_device_requests
+    type: cron
+    module: tasks.sync_cmdb_device_requests
+    function: run
+    schedule: "41 * * * *"  # 每小时 41 分执行
+    description: "拉取 Ocean 网络设备列表，按 SN 与设备台账比对，未匹配的写入待录入设备表 idc_device_request"
+    enabled: false
   # 示例：间隔任务（默认禁用）
   # - id: example_interval_task
   #   type: interval

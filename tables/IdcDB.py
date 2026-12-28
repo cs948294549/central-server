@@ -1032,6 +1032,210 @@ class IdcDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
+    # ==================== 设备台账同步（sabase 等定时任务用） ====================
+
+    def get_device_sn_index(self):
+        """台账 SN 索引 {sn: {device_id, device_name}}，失败返回 "failed" """
+        try:
+            self.cursor.execute(
+                "SELECT device_id, sn, device_name FROM idc_device WHERE sn IS NOT NULL AND sn <> ''")
+            index = {}
+            for row in self.cursor.fetchall():
+                sn = str(row[1]).strip()
+                if sn:
+                    index[sn] = {"device_id": row[0], "device_name": row[2]}
+            return index
+        except Exception as err:
+            logger.error("======IdcDB get_device_sn_index error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def get_server_model_id(self, model_name, u_size, create=False):
+        """
+        按型号名取服务器型号 id，没有时 create=True 则以该型号名新建（device_type=server,
+        rack_style=server, u_size=u_size）
+        :return: model_id，未命中且不新建返回 None，失败返回 "failed"
+        """
+        try:
+            self.cursor.execute(
+                "SELECT model_id FROM idc_device_model WHERE model_name=%s", (model_name,))
+            row = self.cursor.fetchone()
+            if row:
+                return row[0]
+            if not create:
+                return None
+            now = _now()
+            self.cursor.execute(
+                """INSERT INTO idc_device_model
+                   (model_name, device_type, rack_style, u_size, rated_power_w, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (model_name, "server", "server", u_size, 0, now, now))
+            self.conn.commit()
+            return self.cursor.lastrowid
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB get_server_model_id error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def upsert_devices_batch(self, items):
+        """
+        批量新增/刷新设备台账（含上架位置），整批一条多值 INSERT ... ON DUPLICATE KEY UPDATE，
+        避免 executemany 逐行往返
+
+        - 新增：device_id 传 None（自增），status 按 item.status（2=上架 0=空闲）
+        - 已有：device_id 传原值，按主键命中；device_name / created_at 不覆盖
+        - sn 唯一键也参与判重，device_id 为 None 但 sn 已存在时同样走更新
+        """
+        try:
+            now = _now()
+            placeholder = "(%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            values = []
+            for it in items:
+                values.extend((
+                    it.get("device_id"), it.get("device_name") or it["sn"], it.get("status", 0),
+                    it["sn"], it.get("oob_mgmt_ip") or "", it.get("inband_mgmt_ip") or "",
+                    it.get("asset_no") or "", it.get("is_company_asset", 1),
+                    it.get("model_id"), it.get("room_id"), it.get("module_id"),
+                    it.get("cabinet_id"), it.get("start_u"), it.get("end_u"),
+                    it.get("remark") or "", now, now,
+                ))
+            sql = """INSERT INTO idc_device
+                     (device_id, device_name, status, sn, oob_mgmt_ip, inband_mgmt_ip, asset_no,
+                      is_company_asset, model_id, room_id, module_id, cabinet_id, start_u, end_u,
+                      remark, created_at, updated_at)
+                     VALUES """ + ", ".join([placeholder] * len(items)) + """
+                     ON DUPLICATE KEY UPDATE
+                         status=VALUES(status), oob_mgmt_ip=VALUES(oob_mgmt_ip),
+                         inband_mgmt_ip=VALUES(inband_mgmt_ip), asset_no=VALUES(asset_no),
+                         is_company_asset=VALUES(is_company_asset), model_id=VALUES(model_id),
+                         room_id=VALUES(room_id), module_id=VALUES(module_id),
+                         cabinet_id=VALUES(cabinet_id), start_u=VALUES(start_u),
+                         end_u=VALUES(end_u), remark=VALUES(remark), updated_at=VALUES(updated_at)"""
+            self.cursor.execute(sql, tuple(values))
+            self.conn.commit()
+            return len(items)
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB upsert_devices_batch error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    # ==================== 待录入设备同步（Ocean 网络设备等定时任务用） ====================
+
+    def get_request_sn_index(self):
+        """待录入记录 SN 索引 {sn: {request_id, status}}；同 SN 多条时取 request_id 最新的一条"""
+        try:
+            self.cursor.execute(
+                "SELECT request_id, sn, status FROM idc_device_request ORDER BY request_id ASC")
+            index = {}
+            for row in self.cursor.fetchall():
+                sn = str(row[1] or "").strip()
+                if sn:
+                    index[sn] = {"request_id": row[0], "status": row[2]}
+            return index
+        except Exception as err:
+            logger.error("======IdcDB get_request_sn_index error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def insert_requests_batch(self, items):
+        """批量新增待录入记录，整批一条多值 INSERT，status=pending，first_seen/last_seen=now"""
+        try:
+            if not items:
+                return 0
+            now = _now()
+            placeholder = "(%s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s, %s)"
+            values = []
+            for it in items:
+                values.extend((
+                    it["sn"], it.get("device_name") or "", it.get("vendor") or "",
+                    it.get("model_name") or "", it.get("oob_mgmt_ip") or "",
+                    it.get("inband_mgmt_ip") or "", it.get("asset_no") or "",
+                    it.get("source") or "cmdb", it.get("remark") or "", now, now,
+                ))
+            sql = """INSERT INTO idc_device_request
+                     (sn, device_name, vendor, model_name, oob_mgmt_ip, inband_mgmt_ip, asset_no,
+                      source, status, remark, first_seen, last_seen)
+                     VALUES """ + ", ".join([placeholder] * len(items))
+            self.cursor.execute(sql, tuple(values))
+            self.conn.commit()
+            return len(items)
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB insert_requests_batch error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def update_requests_scan_batch(self, items):
+        """
+        批量刷新已有待录入记录的扫描字段与 remark/last_seen，status / source / first_seen 不动
+
+        整批一条 UPDATE ... JOIN 临时 VALUES 行，避免 executemany 逐行往返
+        """
+        try:
+            if not items:
+                return 0
+            now = _now()
+            rows = []
+            for it in items:
+                rows.append((
+                    it["request_id"], it.get("device_name") or "", it.get("vendor") or "",
+                    it.get("model_name") or "", it.get("oob_mgmt_ip") or "",
+                    it.get("inband_mgmt_ip") or "", it.get("asset_no") or "",
+                    it.get("remark") or "", now,
+                ))
+            columns = """(request_id, device_name, vendor, model_name, oob_mgmt_ip, inband_mgmt_ip,
+                          asset_no, remark, last_seen)"""
+            placeholder = "ROW(%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            values = [v for row in rows for v in row]
+            sql = "UPDATE idc_device_request AS r JOIN (VALUES " + \
+                  ", ".join([placeholder] * len(rows)) + \
+                  ") AS v " + columns + " ON r.request_id = v.request_id SET " + \
+                  "r.device_name=v.device_name, r.vendor=v.vendor, r.model_name=v.model_name, " + \
+                  "r.oob_mgmt_ip=v.oob_mgmt_ip, r.inband_mgmt_ip=v.inband_mgmt_ip, " + \
+                  "r.asset_no=v.asset_no, r.remark=v.remark, r.last_seen=v.last_seen"
+            self.cursor.execute(sql, tuple(values))
+            self.conn.commit()
+            return self.cursor.rowcount
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB update_requests_scan_batch error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def delete_requests_by_ids(self, ids):
+        """按 request_id 批量删除待录入记录，返回删除条数，失败返回 "failed" """
+        try:
+            ids = [int(i) for i in ids if i]
+            if not ids:
+                return 0
+            placeholders = ",".join(["%s"] * len(ids))
+            self.cursor.execute(
+                "DELETE FROM idc_device_request WHERE request_id IN (" + placeholders + ")",
+                tuple(ids))
+            self.conn.commit()
+            return self.cursor.rowcount
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB delete_requests_by_ids error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
     # ==================== 布线 ====================
 
     CABLE_SELECT = """
