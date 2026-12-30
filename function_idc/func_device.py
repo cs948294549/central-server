@@ -85,14 +85,7 @@ def save_device(data):
             if new_end > int(cab.get("u_height") or 0):
                 return fail("起始 U%d + %dU 超出机柜总 U 数 %dU" % (
                     int(editing.get("start_u") or 0), int(model.get("u_size") or 0), int(cab.get("u_height") or 0)))
-            conflict_dev = IdcDB().get_device_by_cabinet_u(
-                editing["cabinet_id"], editing.get("start_u"), new_end, exclude_device_id=device_id
-            )
-            if conflict_dev == "failed":
-                return fail("校验 U 位冲突失败", 500)
-            if conflict_dev:
-                return conflict("U%d-U%d 已被设备 %s 占用" % (
-                    conflict_dev["start_u"], conflict_dev["end_u"], conflict_dev["device_name"]))
+            # U 位冲突不再拦截保存，保存后由台账/机柜视图标记冲突
             end_u = new_end
         company_raw = data.get("is_company_asset")
         if company_raw in (None, ""):
@@ -162,12 +155,7 @@ def _place_or_plan(data, target_status, allowed_status=None, action_label="上�
         if end_u > int(cab.get("u_height") or 0):
             return fail("起始 U%d + %dU 超出机柜总 U 数 %dU" % (
                 start_u, int(model.get("u_size") or 0), int(cab.get("u_height") or 0)))
-        conflict_dev = IdcDB().get_device_by_cabinet_u(cabinet_id, start_u, end_u, exclude_device_id=device_id)
-        if conflict_dev == "failed":
-            return fail("校验 U 位冲突失败", 500)
-        if conflict_dev:
-            return conflict("U%d-U%d 已被设备 %s 占用" % (
-                conflict_dev["start_u"], conflict_dev["end_u"], conflict_dev["device_name"]))
+        # U 位冲突不再拦截上架/移动，写入后由台账/机柜视图标记冲突
         IdcDB().place_device(
             device_id, cab.get("room_id"), cab.get("module_id"), cabinet_id,
             start_u, end_u, target_status
@@ -295,7 +283,7 @@ def delete_device(data):
             return err
         if dev.get("cabinet_id"):
             return fail("设备在架，请先下架后再删除")
-        cable_count = IdcDB().count_device_cables(device_id)
+        cable_count = IdcDB().count_device_cables(dev.get("sn"))
         if cable_count == "failed":
             return fail("校验设备线缆失败", 500)
         if cable_count > 0:

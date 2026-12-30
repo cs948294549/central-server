@@ -49,7 +49,7 @@ CREATE TABLE ipam_net_request(
     port_name VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口名',
     port_alias VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '来源接口描述',
     port_status VARCHAR(30) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '接口物理状态',
-    status VARCHAR(10) COLLATE utf8_bin NOT NULL DEFAULT 'pending' COMMENT 'pending=待登记 ignored=已忽略',
+    status VARCHAR(10) COLLATE utf8_bin NOT NULL DEFAULT 'pending' COMMENT 'pending=待登记 ignored=已忽略 reclaim=待回收',
     remark VARCHAR(300) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '备注',
     handled_by VARCHAR(40) COLLATE utf8_bin NOT NULL DEFAULT '' COMMENT '处理人',
     create_time VARCHAR(15) COLLATE utf8_bin NULL COMMENT '首次发现时间',
@@ -636,24 +636,43 @@ class IpamDB(mysqldb_netops):
 
     # 允许的状态取值，库层做一次兜底校验
     # 网段登记进 ipam_net 后请求直接删除，所以不需要「已登记」这类终态
-    REQUEST_STATUS = ("pending", "ignored")
+    # reclaim=待回收：网段已登记进 ipam_net，但采集到持有它的接口是 down，
+    # 人工确认后回收（删除 ipam_net 记录），回收完请求转为 ignored 留在表里，
+    # 避免下一轮采集因为网段缺失又把它当 pending 重新提出来
+    REQUEST_STATUS = ("pending", "ignored", "reclaim")
 
-    def upsert_net_request_batch(self, data_list):
+    STATUS_PENDING = "pending"
+    STATUS_IGNORED = "ignored"
+    STATUS_RECLAIM = "reclaim"
+
+    def upsert_net_request_batch(self, data_list, status=None):
         """
         批量写入网段登记请求（采集侧调用）
 
         已存在的网段只刷新采集类字段与 last_seen，status / remark / handled_by 不动：
-        人工忽略过的网段不会被下一轮采集重新置回 pending
+        人工忽略过的网段不会被下一轮采集重新置回 pending。
+        status 传 reclaim 时强制置为待回收；传 pending/None 时保持原有人工状态，
+        但把 reclaim 回退为 pending（ipam_net 记录已删、网段重新变成缺失的情况）
         """
         try:
             if not data_list:
                 return "success"
 
+            if status is not None and status not in (self.STATUS_PENDING, self.STATUS_RECLAIM):
+                logger.error(f"网段登记请求批量写入状态取值非法: {status}")
+                return "failed"
+
+            if status == self.STATUS_RECLAIM:
+                # 人工已忽略的保持 ignored，不被待回收覆盖
+                status_update = "status = IF(status = 'ignored', 'ignored', VALUES(status))"
+            else:
+                status_update = "status = IF(status = 'reclaim', 'pending', status)"
+
             timestamp = str(int(time.time()))
-            sql = '''INSERT INTO ipam_net_request
+            sql = f'''INSERT INTO ipam_net_request
                      (ip, mask, gateway, device_ip, device_name, port_name, port_alias,
-                      port_status, create_time, update_time, last_seen)
-                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                      port_status, status, create_time, update_time, last_seen)
+                     VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                      ON DUPLICATE KEY UPDATE
                      gateway = VALUES(gateway),
                      device_ip = VALUES(device_ip),
@@ -661,7 +680,8 @@ class IpamDB(mysqldb_netops):
                      port_name = VALUES(port_name),
                      port_alias = VALUES(port_alias),
                      port_status = VALUES(port_status),
-                     last_seen = VALUES(last_seen)'''
+                     last_seen = VALUES(last_seen),
+                     {status_update}'''
 
             params_list = []
             for item in data_list:
@@ -674,6 +694,7 @@ class IpamDB(mysqldb_netops):
                     item.get("port_name", ""),
                     item.get("port_alias", ""),
                     item.get("port_status", ""),
+                    status or self.STATUS_PENDING,
                     timestamp,
                     timestamp,
                     timestamp
@@ -730,7 +751,7 @@ class IpamDB(mysqldb_netops):
             if conditions:
                 sql += " WHERE " + " AND ".join(conditions)
             # 待处理的排在前面，同状态按网段地址排序，便于按地址段连续审核
-            sql += " ORDER BY FIELD(status, 'pending', 'ignored'), INET_ATON(ip), CAST(mask AS UNSIGNED)"
+            sql += " ORDER BY FIELD(status, 'reclaim', 'pending', 'ignored'), INET_ATON(ip), CAST(mask AS UNSIGNED)"
 
             self.cursor.execute(sql, params)
             results = []
@@ -843,6 +864,71 @@ class IpamDB(mysqldb_netops):
         except Exception as e:
             self.conn.rollback()
             logger.error(f"清理已消失的网段请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def reclaim_net_requests(self, ids, handled_by=""):
+        """
+        回收：删除 ipam_net 中对应网段的登记记录（含网段树文件夹归属）
+
+        请求本身不删而是转为 ignored 并留在表里：接口地址还在设备上（只是 down），
+        下一轮采集仍会采到这个网段，删掉请求会因为 ipam_net 里已经没有它而
+        重新提成 pending；转 ignored 后不会再被提出来，网段后续真的弃用了
+        也会随 stale 清理自然消失
+        :param ids: 请求 ID 列表
+        :param handled_by: 处理人
+        :return: {"success_count", "failed_count", "failed_items"}
+        """
+        result = {"success_count": 0, "failed_count": 0, "failed_items": []}
+        try:
+            ids = [int(i) for i in ids]
+            if not ids:
+                return result
+
+            placeholders = ", ".join(["%s"] * len(ids))
+            self.cursor.execute(
+                f"SELECT id, ip, mask, status, remark FROM ipam_net_request WHERE id IN ({placeholders})",
+                ids)
+            rows = {str(row[0]): {"id": row[0], "ip": row[1], "mask": row[2],
+                                  "status": row[3], "remark": row[4] or ""}
+                    for row in self.cursor.fetchall()}
+            timestamp = str(int(time.time()))
+
+            for request_id in ids:
+                item = rows.get(str(request_id))
+                if item is None:
+                    result["failed_items"].append({"id": request_id, "reason": "请求记录不存在"})
+                    continue
+                if item["status"] != self.STATUS_RECLAIM:
+                    result["failed_items"].append({
+                        "id": request_id, "net": f"{item['ip']}/{item['mask']}",
+                        "reason": "仅待回收的网段可以回收"})
+                    continue
+
+                self.cursor.execute("DELETE FROM ipam_net WHERE ip = %s AND mask = %s",
+                                    (item["ip"], str(item["mask"])))
+                self.cursor.execute(
+                    "DELETE FROM ipam_tree_folder_member WHERE ip = %s AND mask = %s",
+                    (item["ip"], str(item["mask"])))
+
+                remark = item["remark"]
+                if "已回收" not in remark:
+                    remark = (remark + " 已回收").strip()[:300]
+                self.cursor.execute(
+                    """UPDATE ipam_net_request
+                       SET status = %s, remark = %s, handled_by = %s, update_time = %s
+                       WHERE id = %s""",
+                    (self.STATUS_IGNORED, remark, handled_by, timestamp, item["id"]))
+                result["success_count"] += 1
+
+            self.conn.commit()
+            result["failed_count"] = len(result["failed_items"])
+            return result
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"回收网段失败: {e}")
             return "failed"
         finally:
             self.cursor.close()

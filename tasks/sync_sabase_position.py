@@ -1,27 +1,28 @@
 """
 SABase 服务器信息同步定时任务
 
-功能：读取 SABase 库（Config.sabase_config，sa_info）的 servers 表，取服务器基本
-信息与 U 位位置，按 SN 直接同步到 netops 库的设备台账 idc_device。
+功能：调用 SABase 对外接口（GET /operations/api/v1/servers，需要 servers:read），
+分页拉取服务器基本信息与 U 位位置，按 SN 直接同步到 netops 库的设备台账 idc_device。
 
 说明：
-- 两个库分开连接：SabaseDB 只读 sa_info.servers，IdcDB 只读写 netops.idc_device /
-  idc_cabinet / idc_device_model，不跨库查询
-- 机柜映射：netops 的 idc_cabinet.cabinet_no 已与 sa_info 的 rack_name 对齐，
+- 数据来源为 SABase 接口，不直连 SABase 库；IdcDB 只读写 netops.idc_device /
+  idc_cabinet / idc_device_model
+- 机柜映射：netops 的 idc_cabinet.cabinet_no 与接口返回的 rack_name 对齐，
   直接用 rack_name 精确匹配 cabinet_no 生成 {rack_name: netops 机柜} 字典
-  - sa_info 里没命中的 rack_name 会在日志里打印，在 netops 补建机柜
-    （cabinet_no 填 sa_info 的 rack_name）即可自动命中
-- U 数（u_height）：优先取 sa_info.server_model_config 的型号实际 U 数（servers.u_height 有记错的，
-  如超微 SYS-822GS-NB3RT 在 servers 里是 2，server_model_config 里是 8），型号匹配不上时
-  回落 servers.u_height；仍可在 U_HEIGHT_OVERRIDE_BY_SN / U_HEIGHT_OVERRIDE_BY_MODEL 手工覆盖
+  - 没命中的 rack_name 会在日志里打印，在 netops 补建机柜
+    （cabinet_no 填 SABase 的 rack_name）即可自动命中
+- U 数（u_height）：接口返回的 servers.u_height 存在记错的情况，可在
+  U_HEIGHT_OVERRIDE_BY_SN / U_HEIGHT_OVERRIDE_BY_MODEL 手工覆盖
 - 写入规则（以 SN 比对 idc_device）：
   - 台账没有：新增设备（device_name 取 SN，is_company_asset=1，型号按 u_height 取
     "服务器-{n}U"，没有则新建）
   - 台账已有：刷新基本信息、位置、型号、remark，device_name 保留人工维护的值
   - 位置：机柜映射命中且 u_position > 0 时置 2=上架 并写入机房/模块/机柜/
     start_u=u_position、end_u=u_position+u_height-1；未命中或无 U 位时 0=空闲，位置清空
+  - 仓库 / 库房类模块（module_code 含 CK 或模块名含 仓库 / 库房）：不上架、不挂机柜，
+    只绑定机房模块（room_id / module_id），start_u / end_u 为空
 - remark 固定写入：idc_name / rack_name / is_active / u_position / u_height
-- servers 全量同步，不按 is_active 过滤，是否在用看 remark 的 is_active
+- 接口只返回授权范围内启用且有 OS IP 的服务器，是否在用看 remark 的 is_active
 
 使用方式：
 1. 作为定时任务：在 config/task_config.yaml 中配置 cron
@@ -33,12 +34,14 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
+import requests
+
 # 将项目根目录添加到 Python 路径
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
+from config.config import Config
 from tables.IdcDB import IdcDB
-from tables.SabaseDB import SabaseDB
 
 logger = logging.getLogger(__name__)
 
@@ -47,14 +50,19 @@ logger = logging.getLogger(__name__)
 TASK_CONFIG = {
     "enabled": True,      # 是否启用任务
     "batch_size": 500,    # 批量写入大小
+    "page_size": 500,     # SABase 接口分页大小（接口上限 500）
+    "max_pages": 500,     # 分页上限，防止接口异常导致死循环
+    "http_timeout": 60,   # HTTP 请求超时（秒）
 }
+
+# SABase 接口地址
+SABASE_API_BASE = "https://sabase.vdian.net/operations/api/v1"
 
 # remark 中固定写入的位置字段及顺序
 REMARK_FIELDS = ("idc_name", "rack_name", "is_active", "u_position", "u_height")
 
-# 设备实际 U 数优先级：SN 修正 > 型号修正（本字典）> sa_info.server_model_config > servers.u_height
-# server_model_config 里已记录实际 U 数的型号不用写在这里，例：超微 SYS-822GS-NB3RT 在 servers
-# 里 u_height=2，但 server_model_config 里是 8，会自动取 8
+# 设备实际 U 数优先级：SN 修正 > 型号修正（本字典）> 接口返回的 u_height
+# 接口返回的 servers.u_height 存在记错的情况，可在下面字典里按 SN 或型号手工覆盖
 U_HEIGHT_OVERRIDE_BY_SN = {
 }
 U_HEIGHT_OVERRIDE_BY_MODEL = {
@@ -116,122 +124,97 @@ def build_remark(item, u_height=None):
     return " ".join(parts)
 
 
-def _match_model_config(model_name, model_configs):
+def resolve_u_height(item, sn, model_name):
     """
-    用 servers.model_name 匹配 server_model_config.model_name，返回命中的配置表 key（小写），未命中返回空串
-    servers 里有的型号带厂商前缀（如 "supermicro SYS-822GS-NB3RT"），
-    server_model_config 里是纯型号（"SYS-822GS-NB3RT"），做精确匹配后再按后缀匹配
-    """
-    if not model_name or not model_configs:
-        return ""
-    name = model_name.strip().lower()
-    if name in model_configs:
-        return name
-    suffix_hits = [config_key for config_key in model_configs
-                   if name.endswith(" " + config_key)]
-    if len(suffix_hits) == 1:
-        return suffix_hits[0]
-    return ""
-
-
-def resolve_ledger_model_name(model_name, u_height, model_configs):
-    """台账型号名：优先用 server_model_config 的原样型号名，匹配不上用 servers.model_name"""
-    config_key = _match_model_config(model_name, model_configs)
-    if config_key:
-        return model_configs[config_key].get("name") or model_name
-    return model_name or ("服务器-%dU" % u_height)
-
-
-def resolve_u_height(item, sn, model_name, model_configs):
-    """
-    取设备占用 U 数：SN 修正 > 型号修正 > server_model_config > servers.u_height，
+    取设备占用 U 数：SN 修正 > 型号修正 > 接口返回的 u_height，
     都没有或非法值回落 1
     """
     for override in (U_HEIGHT_OVERRIDE_BY_SN.get(sn),
                      U_HEIGHT_OVERRIDE_BY_MODEL.get(model_name)):
         if override and override > 0:
             return int(override)
-    config_key = _match_model_config(model_name, model_configs)
-    if config_key:
-        config_height = (model_configs.get(config_key) or {}).get("u_height") or 0
-        if config_height > 0:
-            return int(config_height)
     u_height = _to_int(item.get("u_height"), 1)
     return u_height if u_height and u_height > 0 else 1
 
 
-def sync_model_configs(model_configs, dry_run=False):
+def fetch_sabase_servers():
     """
-    把 sa_info.server_model_config 的型号同步到 netops.idc_device_model
-    - 台账没有该型号：新增（device_type=server, rack_style=server, u_size=配置表 u_height）
-    - 已有：u_size 与配置表不一致时更新为配置表 u_height，其余字段（型号名、类型、功率）不动
-
-    :param model_configs: SabaseDB.get_model_configs 返回的 {小写型号名: {name, u_height}}
-    :return: 执行结果 dict {inserted, updated, unchanged, failed}
+    分页拉取 SABase 授权范围内的服务器资产列表（GET /servers，需要 servers:read）
+    :return: 记录列表，失败返回 None
     """
-    stats = {"inserted": 0, "updated": 0, "unchanged": 0, "failed": 0}
-    model_list = IdcDB().get_model_list()
-    if model_list == "failed":
-        logger.error("读取 netops 设备型号失败，中止型号同步")
-        stats["failed"] = 1
-        return stats
-    existing = {str(m.get("model_name") or "").strip().lower(): m for m in model_list}
+    token = getattr(Config, "sabase_token", "")
+    if not token:
+        logger.error("未配置 Config.sabase_token，无法调用 SABase 接口")
+        return None
 
-    for config_key, config in sorted(model_configs.items()):
-        name = config["name"]
-        u_height = int(config["u_height"])
-        current = existing.get(config_key)
-        if current and _to_int(current.get("u_size"), 0) == u_height:
-            stats["unchanged"] += 1
-            continue
-        if dry_run:
-            logger.info(f"[dry-run] 型号{'更新' if current else '新增'}: {name} u_size={u_height}")
-            stats["updated" if current else "inserted"] += 1
-            continue
-        if current:
-            res = IdcDB().update_model({
-                "model_id": current["model_id"],
-                "model_name": current["model_name"],
-                "device_type": current.get("device_type") or "server",
-                "rack_style": current.get("rack_style") or "server",
-                "u_size": u_height,
-                "rated_power_w": current.get("rated_power_w") or 0,
-            })
-            if res == "failed":
-                stats["failed"] += 1
-                logger.error(f"更新型号失败: {name} -> {u_height}U")
-            else:
-                stats["updated"] += 1
-                logger.info(f"更新型号: {name} u_size={u_height}")
-        else:
-            res = IdcDB().add_model({
-                "model_name": name,
-                "device_type": "server",
-                "rack_style": "server",
-                "u_size": u_height,
-                "rated_power_w": 0,
-            })
-            if res == "failed":
-                stats["failed"] += 1
-                logger.error(f"新增型号失败: {name} ({u_height}U)")
-            else:
-                stats["inserted"] += 1
-                logger.info(f"新增型号: {name} u_size={u_height}")
-    return stats
+    url = "{}/servers".format(SABASE_API_BASE)
+    page_size = TASK_CONFIG["page_size"]
+    max_pages = TASK_CONFIG["max_pages"]
+    headers = {"Authorization": "Bearer {}".format(token)}
+
+    records = []
+    seen_ids = set()
+    page = 1
+    while page <= max_pages:
+        try:
+            resp = requests.get(
+                url,
+                headers=headers,
+                params={"page": page, "limit": page_size},
+                timeout=TASK_CONFIG["http_timeout"],
+            )
+        except Exception as e:
+            logger.error(f"SABase 接口请求失败 page={page}: {e}")
+            return None
+
+        if resp.status_code == 401:
+            logger.error("SABase 接口返回 401：Token 无效、已停用、已过期或被吊销")
+            return None
+        if resp.status_code == 403:
+            logger.error(f"SABase 接口返回 403：{resp.text[:200]}")
+            return None
+        if resp.status_code != 200:
+            logger.error(f"SABase 接口返回 HTTP {resp.status_code}: {resp.text[:200]}")
+            return None
+
+        try:
+            result = resp.json()
+        except ValueError:
+            logger.error(f"SABase 接口返回非 JSON 响应 page={page}: {resp.text[:200]}")
+            return None
+
+        if result.get("status") != "success":
+            logger.error(f"SABase 接口返回失败 page={page}: {result.get('message', result)}")
+            return None
+
+        items = result.get("data") or []
+        for item in items:
+            key = str(item.get("id", ""))
+            if key and key in seen_ids:
+                continue
+            seen_ids.add(key)
+            records.append(item)
+
+        meta = result.get("meta") or {}
+        if not meta.get("has_next") or not items:
+            break
+        page += 1
+
+    logger.info(f"SABase 服务器资产拉取完成：共 {len(records)} 条")
+    return records
 
 
-def parse_server(item, model_configs=None):
+def parse_server(item):
     """
-    把一条 sa_info.servers 记录转成同步用的设备项
-    :param model_configs: SabaseDB.get_model_configs 返回的 {型号小写: 实际U数}
+    把一条 SABase /servers 记录转成同步用的设备项
     :return: dict，SN 为空返回 None
     """
     sn = _text(item.get("serial_number"))
     if not sn:
         return None
     raw_model_name = _text(item.get("model_name"))
-    u_height = resolve_u_height(item, sn, raw_model_name, model_configs)
-    model_name = resolve_ledger_model_name(raw_model_name, u_height, model_configs)
+    u_height = resolve_u_height(item, sn, raw_model_name)
+    model_name = raw_model_name or ("服务器-%dU" % u_height)
     return {
         "sn": sn,
         "device_name": sn,  # sa_info 没有 sysname，先用 SN 占位
@@ -249,7 +232,7 @@ def parse_server(item, model_configs=None):
     }
 
 
-def collect_servers(server_data, model_configs=None):
+def collect_servers(server_data):
     """
     把 servers 全量数据按 SN 去重，同 SN 多条时优先留 is_active 的那条
     :return: (items 列表, 无效条数)
@@ -257,7 +240,7 @@ def collect_servers(server_data, model_configs=None):
     best = {}  # sn -> (active, server)
     invalid = 0
     for item in server_data:
-        server = parse_server(item, model_configs)
+        server = parse_server(item)
         if not server:
             invalid += 1
             continue
@@ -270,20 +253,35 @@ def collect_servers(server_data, model_configs=None):
 
 # ==================== 机柜映射 ====================
 
+# SABase rack_name -> netops 机柜编号（cabinet_no）的人工别名映射
+# 命名无法对齐、又不方便改名的机柜写在这里，方便排查时一眼看到
+RACK_NAME_ALIASES = {
+    # DC05 仓库：netops 里 cabinet_no=CK.DC05，cabinet_name 随 Ocean 叫 "仓库(3A1-K02)"
+    "DC05-腾讯云-顺义机房-仓库": "CK.DC05",
+}
+
+
 def build_rack_mapping(cabinets, servers):
     """
     生成 sa_info rack_name -> netops 机柜 的转换字典
 
-    netops 的 idc_cabinet.cabinet_no 已与 sa_info 的 rack_name 对齐（如
-    "E017.2F-4D.DC07"、"R10-1-101.DC19"），直接按 cabinet_no 精确匹配
+    匹配顺序：
+    1. RACK_NAME_ALIASES 人工别名映射到 cabinet_no
+    2. netops 的 idc_cabinet.cabinet_no 与 sa_info 的 rack_name 精确匹配（如
+       "E017.2F-4D.DC07"、"R10-1-101.DC19"）
+    3. 未命中时再按 cabinet_name 匹配一次，兼容新建机柜时把 rack_name 填在名称、编号另起的写法
 
     :param cabinets: IdcDB.get_cabinet_list 返回的 netops 机柜列表
     :param servers: collect_servers 解析出的服务器列表
     :return: (rack_to_cabinet {rack_name: cabinet}, unmatched [rack_name])
     """
+    by_no = defaultdict(list)
     by_name = defaultdict(list)
     for cabinet in cabinets:
-        by_name[str(cabinet.get("cabinet_no") or "").strip().upper()].append(cabinet)
+        by_no[str(cabinet.get("cabinet_no") or "").strip().upper()].append(cabinet)
+        by_name[str(cabinet.get("cabinet_name") or "").strip().upper()].append(cabinet)
+    aliases = {str(k).strip().upper(): str(v).strip().upper()
+               for k, v in RACK_NAME_ALIASES.items()}
 
     rack_to_cabinet = {}
     unmatched = set()
@@ -291,7 +289,14 @@ def build_rack_mapping(cabinets, servers):
         rack_name = server["rack_name"]
         if not rack_name or rack_name in rack_to_cabinet:
             continue
-        hits = by_name.get(rack_name.strip().upper(), [])
+        key = rack_name.strip().upper()
+        alias_no = aliases.get(key)
+        if alias_no:
+            hits = by_no.get(alias_no, [])
+        else:
+            hits = by_no.get(key, [])
+        if len(hits) != 1:
+            hits = by_name.get(key, [])
         if len(hits) == 1:
             rack_to_cabinet[rack_name] = hits[0]
         else:
@@ -299,14 +304,31 @@ def build_rack_mapping(cabinets, servers):
     return rack_to_cabinet, sorted(unmatched)
 
 
+def is_warehouse_module(module_code, module_name=""):
+    """仓库 / 库房类模块：编码含 CK 或名称含 仓库 / 库房"""
+    return "CK" in str(module_code or "").upper() or "仓库" in str(module_name or "") \
+        or "库房" in str(module_name or "")
+
+
 def resolve_placement(server, rack_to_cabinet):
     """
     计算设备的机柜与 U 位
+    仓库 / 库房类模块的设备不上架、不挂机柜，只绑定机房模块
     :return: (placement dict 或 None, 未上架原因)
     """
     cabinet = rack_to_cabinet.get(server["rack_name"])
     if not cabinet:
         return None, "rack_unmatched"
+    if is_warehouse_module(cabinet.get("module_code"), cabinet.get("module_name")):
+        return {
+            "status": DEVICE_STATUS_IDLE,
+            "room_id": cabinet["room_id"],
+            "module_id": cabinet["module_id"],
+            "cabinet_id": None,
+            "start_u": None,
+            "end_u": None,
+            "warehouse": True,
+        }, ""
     start_u = server["u_position"]
     if not start_u or start_u < 1:
         return None, "no_position"
@@ -331,9 +353,9 @@ def list_split(items, n):
 
 def sync(server_data, dry_run=False):
     """
-    把 sa_info servers 数据同步到 netops idc_device
+    把 SABase 服务器数据同步到 netops idc_device
 
-    :param server_data: SabaseDB.get_servers 返回的 dict 列表
+    :param server_data: fetch_sabase_servers 返回的 dict 列表
     :param dry_run: 只比对不写库
     :return: 执行结果 dict
     """
@@ -343,7 +365,9 @@ def sync(server_data, dry_run=False):
         "inserted": 0,     # 新增设备数
         "updated": 0,      # 刷新设备数
         "placed": 0,       # 上架设备数
+        "warehouse": 0,    # 库房设备数（不上架，只绑定机房模块）
         "unplaced": 0,     # 未上架设备数
+        "deleted": 0,      # 同步前删除的服务器类型历史设备数
         "failed": 0,       # 写入失败的批次数
     }
 
@@ -351,28 +375,26 @@ def sync(server_data, dry_run=False):
         logger.warning("没有 SABase 服务器数据，跳过同步")
         return result
 
-    model_configs = SabaseDB().get_model_configs()
-    if model_configs == "failed":
-        logger.error("读取 SABase server_model_config 失败，中止同步")
-        result["failed"] = 1
-        return result
-
-    # 0. 先把 server_model_config 的型号同步到 netops.idc_device_model，再同步服务器
-    model_stats = sync_model_configs(model_configs, dry_run=dry_run)
-    logger.info(f"型号同步: 新增 {model_stats['inserted']}, 更新 {model_stats['updated']}, "
-                f"无变化 {model_stats['unchanged']}, 失败 {model_stats['failed']}")
-    if model_stats["failed"]:
-        logger.error("设备型号同步有失败项，中止服务器同步")
-        result["failed"] = 1
-        return result
-
-    servers, invalid = collect_servers(server_data, model_configs)
+    servers, invalid = collect_servers(server_data)
     result["total"] = len(servers)
     result["invalid"] = invalid
     logger.info(f"从 {len(server_data)} 条 servers 记录中解析出 {len(servers)} 台服务器"
                 + (f"，SN 为空跳过 {invalid} 条" if invalid else ""))
     if not servers:
         return result
+
+    # 0. 同步前删除台账中所有服务器类型的历史设备（device_type=server），
+    #    避免接口不再返回的旧记录残留在台账里；网络设备不受影响
+    if not dry_run:
+        deleted = IdcDB().delete_devices_by_type("server")
+        if deleted == "failed":
+            logger.error("删除服务器类型历史设备失败，中止同步")
+            result["failed"] = 1
+            return result
+        result["deleted"] = deleted
+        logger.info(f"同步前已删除服务器类型历史设备 {deleted} 条")
+    else:
+        logger.info("[dry-run] 同步前将删除台账中所有 device_type=server 的设备")
 
     # 1. 读取 netops 机柜，生成 netops 机柜 -> sa_info 机柜位置 的转换字典
     cabinets = IdcDB().get_cabinet_list()
@@ -404,6 +426,7 @@ def sync(server_data, dry_run=False):
     to_insert = []
     to_update = []
     unplaced_reason = defaultdict(int)
+    warehouse_count = 0
     for server in servers:
         model_name = server["model_name"]
         u_height = server["u_height"]
@@ -436,7 +459,10 @@ def sync(server_data, dry_run=False):
         }
         placement, reason = resolve_placement(server, rack_to_cabinet)
         if placement:
+            is_warehouse = placement.pop("warehouse", False)
             item.update(placement)
+            if is_warehouse:
+                warehouse_count += 1
         else:
             unplaced_reason[reason] += 1
 
@@ -450,10 +476,11 @@ def sync(server_data, dry_run=False):
             item["device_id"] = None
             to_insert.append(item)
 
-    result["placed"] = len(servers) - sum(unplaced_reason.values())
+    result["placed"] = len(servers) - sum(unplaced_reason.values()) - warehouse_count
+    result["warehouse"] = warehouse_count
     result["unplaced"] = sum(unplaced_reason.values())
     logger.info(f"比对完成：新增 {len(to_insert)}，刷新 {len(to_update)}，"
-                f"上架 {result['placed']}，未上架 {result['unplaced']}"
+                f"上架 {result['placed']}，库房 {result['warehouse']}，未上架 {result['unplaced']}"
                 + (f"（原因: {dict(unplaced_reason)}）" if unplaced_reason else ""))
 
     if dry_run:
@@ -481,8 +508,10 @@ def sync(server_data, dry_run=False):
                 logger.error(f"{label}批次 {i}: 写入设备异常 - {e}")
 
     logger.info("SABase 服务器位置同步完成 - "
-                f"有效: {result['total']}, 新增: {result['inserted']}, 刷新: {result['updated']}, "
-                f"上架: {result['placed']}, 未上架: {result['unplaced']}, 失败批次: {result['failed']}")
+                f"有效: {result['total']}, 删除历史: {result['deleted']}, "
+                f"新增: {result['inserted']}, 刷新: {result['updated']}, "
+                f"上架: {result['placed']}, 库房: {result['warehouse']}, "
+                f"未上架: {result['unplaced']}, 失败批次: {result['failed']}")
     return result
 
 
@@ -491,8 +520,8 @@ def run(dry_run=False):
     主执行函数 - 读 SABase servers 全表后同步到 netops 设备台账
 
     执行流程：
-    1. 读 sa_info servers（基本信息 + U 位位置）
-    2. 读 netops 机柜，生成 netops 机柜 -> sa_info 机柜位置 的转换字典
+    1. 调用 SABase /servers 接口拉取授权范围内的服务器（基本信息 + U 位位置）
+    2. 读 netops 机柜，生成 netops 机柜 -> SABase 机柜位置 的转换字典
     3. 按 SN 与 netops idc_device 比对并写入
     """
     if not TASK_CONFIG["enabled"]:
@@ -501,10 +530,10 @@ def run(dry_run=False):
 
     logger.info("开始执行 SABase 服务器位置同步任务" + ("（dry-run，不写库）" if dry_run else ""))
 
-    server_data = SabaseDB().get_servers()
-    if server_data == "failed":
-        logger.error("读取 SABase servers 表失败")
-        raise RuntimeError("读取 SABase servers 表失败")
+    server_data = fetch_sabase_servers()
+    if server_data is None:
+        logger.error("读取 SABase 服务器资产列表失败")
+        raise RuntimeError("读取 SABase 服务器资产列表失败")
 
     return sync(server_data, dry_run=dry_run)
 

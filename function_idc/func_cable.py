@@ -65,12 +65,12 @@ def _normalize_endpoint(data, prefix, label):
         return None, "%s类型不合法" % label
     port = clean_str(data.get(prefix + "_port_name"))
     location = clean_str(data.get(prefix + "_location"))
-    device_id = None
+    device_sn = None
     if end_type == "device":
-        device_id = to_int(data.get(prefix + "_device_id"))
-        if not device_id:
+        device_sn = clean_str(data.get(prefix + "_device_sn"))
+        if not device_sn:
             return None, "%s设备不存在" % label
-        dev = IdcDB().get_device_by_id(device_id)
+        dev = IdcDB().get_device_by_sn(device_sn)
         if dev == "failed":
             return None, "查询%s设备失败" % label
         if not dev:
@@ -82,14 +82,14 @@ def _normalize_endpoint(data, prefix, label):
             return None, "%s需填写位置/配线架信息" % label
     return {
         "end_type": end_type,
-        "device_id": device_id,
+        "device_sn": device_sn,
         "port_name": port,
         "location": location
     }, None
 
 
 def _same_endpoint(a, b):
-    return (a["end_type"] == b["end_type"] and a["device_id"] == b["device_id"]
+    return (a["end_type"] == b["end_type"] and a["device_sn"] == b["device_sn"]
             and a["port_name"] == b["port_name"] and a["location"] == b["location"])
 
 
@@ -135,11 +135,11 @@ def save_cable(data):
             "cable_no": cable_no,
             "cable_type": cable_type,
             "a_end_type": a["end_type"],
-            "a_device_id": a["device_id"],
+            "a_device_sn": a["device_sn"],
             "a_port_name": a["port_name"],
             "a_location": a["location"],
             "b_end_type": b["end_type"],
-            "b_device_id": b["device_id"],
+            "b_device_sn": b["device_sn"],
             "b_port_name": b["port_name"],
             "b_location": b["location"],
             "length_m": length_m,

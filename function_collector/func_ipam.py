@@ -463,6 +463,10 @@ def approve_net_requests(data):
             continue
 
         net_desc = f"{request_item['ip']}/{request_item['mask']}"
+        if request_item.get("status") == IpamDB.STATUS_RECLAIM:
+            failed_items.append({"id": request_id, "net": net_desc,
+                                 "reason": "网段已在IPAM中且接口down，请走回收"})
+            continue
         try:
             ret = IpamDB().add_network_item(_build_net_data(request_item, data, handled_by))
         except Exception as e:
@@ -491,6 +495,37 @@ def approve_net_requests(data):
         "success_count": len(approved_nets),
         "failed_count": len(failed_items),
         "failed_items": failed_items,
+    }
+
+
+def reclaim_net_requests(data):
+    """
+    批量回收：删除 ipam_net 中待回收网段的登记记录
+
+    只处理 status=reclaim 的请求（接口 down 且 IPAM 里还登记着的网段），
+    回收成功后请求转为 ignored 留在表里，避免下一轮采集重新提成 pending
+    :param data: {ids: [1,2], handled_by}
+    """
+    ids = data.get("ids")
+    if not isinstance(ids, list) or len(ids) == 0:
+        return {"status": "failed", "message": "ids参数必须是非空列表",
+                "success_count": 0, "failed_count": 0, "failed_items": []}
+
+    result = IpamDB().reclaim_net_requests(ids, data.get("handled_by", ""))
+    if result == "failed":
+        return {"status": "failed", "message": "回收失败",
+                "success_count": 0, "failed_count": len(ids), "failed_items": []}
+
+    message = f"回收成功 {result['success_count']} 个网段"
+    if result["failed_count"]:
+        message += f"，失败 {result['failed_count']} 个"
+
+    return {
+        "status": "success" if result["success_count"] else "failed",
+        "message": message,
+        "success_count": result["success_count"],
+        "failed_count": result["failed_count"],
+        "failed_items": result["failed_items"],
     }
 
 

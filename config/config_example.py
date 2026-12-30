@@ -125,5 +125,8 @@ class Config:
         "timeout": 10,
     }
 
+    # SABase 对外接口 Token（GET /operations/api/v1/servers 需要 servers:read）
+    sabase_token = ""
+
 class LocalConfig:
     sign_key = "xx"

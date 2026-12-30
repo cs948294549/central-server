@@ -17,7 +17,8 @@ from function_collector.func_ipam import (
     move_tree_folder_member,
     get_net_request_list,
     update_net_request,
-    approve_net_requests
+    approve_net_requests,
+    reclaim_net_requests
 )
 import logging
 
@@ -291,6 +292,23 @@ def net_request_update():
             return APIResponse.error(message="操作失败")
     except Exception as e:
         logger.error(f"标记网段登记请求异常: {e}")
+        return APIResponse.server_error(message=f"接口异常: {str(e)}")
+
+
+@ipam_bp.route('/request/reclaim', methods=['POST'])
+def net_request_reclaim():
+    """批量回收待回收网段：删除 IPAM 网段记录"""
+    try:
+        data = request.json
+        logger.info(f"{str(g.user)}回收网段，数据: {data}")
+        data["handled_by"] = g.user["username"]
+        result = reclaim_net_requests(data)
+        if result["status"] == "success":
+            return APIResponse.success(data=result, message=result["message"])
+        else:
+            return APIResponse.error(data=result, message=result["message"])
+    except Exception as e:
+        logger.error(f"回收网段异常: {e}")
         return APIResponse.server_error(message=f"接口异常: {str(e)}")
 
 

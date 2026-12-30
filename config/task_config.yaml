@@ -70,7 +70,7 @@ tasks:
     module: tasks.sync_sabase_position
     function: run
     schedule: "23 * * * *"  # 每小时 23 分执行
-    description: "读取 SABase servers 表，按机柜映射把服务器基本信息与位置（机房/机柜/是否在用/U位/高度）直接同步到设备台账 idc_device"
+    description: "调用 SABase /servers 接口拉取服务器基本信息与位置（机房/机柜/是否在用/U位/高度），按机柜映射直接同步到设备台账 idc_device"
     enabled: false
   # Ocean/CMDB 网络设备未录入的生成待录入设备请求
   - id: sync_cmdb_device_requests

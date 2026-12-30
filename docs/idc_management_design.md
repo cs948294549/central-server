@@ -483,7 +483,7 @@ INSERT INTO idc_device_model (model_name, device_type, rack_style, u_size, rated
 | `cable_type` | VARCHAR(16) | `fiber` 光纤 / `copper` 网线 / `power` 电源线 / `other` |
 | `status` | TINYINT UNSIGNED | 1 预布放 / 2 已布放 / 3 预拆除 |
 | `a_end_type` / `b_end_type` | VARCHAR(16) | 端点类型：`device` 设备端口 / `odf` 配线架/ODF / `other` |
-| `a_device_id` / `b_device_id` | BIGINT UNSIGNED | 设备端点关联 `idc_device.device_id`，配线架端点可为空 |
+| `a_device_sn` / `b_device_sn` | VARCHAR(128) | 设备端点关联 `idc_device.sn`，配线架端点可为空 |
 | `a_port_name` / `b_port_name` | VARCHAR(64) | 设备端口名或配线架端口 / 芯号 |
 | `a_location` / `b_location` | VARCHAR(255) | 配线架 / ODF / 其它端点位置 |
 | `length_m` | DECIMAL(8,1) | 长度（米），可空 |
@@ -499,11 +499,11 @@ CREATE TABLE idc_cable (
   cable_type   VARCHAR(16)  NOT NULL COMMENT '线缆类型 fiber/copper/power/other',
   status       TINYINT UNSIGNED NOT NULL DEFAULT 1 COMMENT '状态 1=预布放 2=已布放 3=预拆除',
   a_end_type   VARCHAR(16)  NOT NULL DEFAULT 'device' COMMENT 'A端类型 device/odf/other',
-  a_device_id  BIGINT UNSIGNED DEFAULT NULL COMMENT 'A端设备 idc_device.device_id',
+  a_device_sn  VARCHAR(128) DEFAULT NULL COMMENT 'A端设备 idc_device.sn',
   a_port_name  VARCHAR(64)  DEFAULT NULL COMMENT 'A端端口名/芯号',
   a_location   VARCHAR(255) DEFAULT NULL COMMENT 'A端配线架/位置',
   b_end_type   VARCHAR(16)  NOT NULL DEFAULT 'device' COMMENT 'B端类型 device/odf/other',
-  b_device_id  BIGINT UNSIGNED DEFAULT NULL COMMENT 'B端设备 idc_device.device_id',
+  b_device_sn  VARCHAR(128) DEFAULT NULL COMMENT 'B端设备 idc_device.sn',
   b_port_name  VARCHAR(64)  DEFAULT NULL COMMENT 'B端端口名/芯号',
   b_location   VARCHAR(255) DEFAULT NULL COMMENT 'B端配线架/位置',
   length_m     DECIMAL(8,1) DEFAULT NULL COMMENT '长度(米)',
@@ -514,8 +514,8 @@ CREATE TABLE idc_cable (
   updated_at   VARCHAR(10) NOT NULL DEFAULT '' COMMENT '更新时间(10位时间戳)',
   PRIMARY KEY (cable_id),
   UNIQUE KEY uk_cable_no (cable_no),
-  KEY idx_a_device (a_device_id),
-  KEY idx_b_device (b_device_id),
+  KEY idx_a_device (a_device_sn),
+  KEY idx_b_device (b_device_sn),
   KEY idx_status (status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='布线线缆';
 ```

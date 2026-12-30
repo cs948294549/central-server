@@ -6,7 +6,9 @@ CMDB（Ocean）网络设备待录入同步定时任务
 待录入设备表 idc_device_request，等人工在页面审核后录入台账。
 
 说明：
-- 只和 netops 的 idc_device 比 SN（忽略大小写），台账已有的跳过并清理其历史待录入记录
+- 只按 SN 与 netops 的 idc_device 比对（忽略大小写）：台账没有的一律写入
+  idc_device_request，不做状态过滤、机柜匹配、自动上架等预处理
+- 台账已有的跳过并清理其历史待录入记录
 - 待录入表已有同 SN 记录：刷新基本信息、remark、last_seen，status / source /
   first_seen / handled_by 不动，人工忽略过的设备不会被下一轮同步重新置回 pending
 - 新建记录：source=cmdb，status=pending
@@ -25,7 +27,7 @@ CMDB（Ocean）网络设备待录入同步定时任务
 
 使用方式：
 1. 作为定时任务：在 config/task_config.yaml 中配置 cron
-2. 单独运行：python3 tasks/sync_cmdb_device_requests.py [--dry-run]
+2. 单独运行：python3 tasks/sync_netdevice_position.py [--dry-run]
 """
 import argparse
 import logging
@@ -111,6 +113,9 @@ def parse_device(item):
         "source": TASK_CONFIG["source"],
         "status": _text(item.get("status")),
         "operation_status": _text(item.get("operationStatus")),
+        "model_type": _text(item.get("modelType")),
+        "idc_name": _text(item.get("idcName")),
+        "rack_name": _text(item.get("rackName")),
         "remark": build_remark(item),
     }
 
@@ -312,7 +317,8 @@ def sync(device_data, dry_run=False):
 
 def run(dry_run=False):
     """
-    主执行函数 - 拉 Ocean 网络设备全量列表后同步到待录入设备表
+    主执行函数 - 拉 Ocean 网络设备全量列表后按 SN 与台账比对，
+    台账没有的写入待录入设备表
     """
     if not TASK_CONFIG["enabled"]:
         logger.info("Ocean 网络设备待录入同步任务已禁用")

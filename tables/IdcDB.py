@@ -68,19 +68,61 @@ class IdcDB(mysqldb_netops):
         LEFT JOIN idc_room r ON r.room_id = m.room_id
     """
 
-    def _fetch_device_map(self, device_ids):
-        """按 device_id 集合批量查设备（含型号/机柜/模块/机房），返回 {device_id: dict}"""
-        ids = [int(i) for i in device_ids if i]
-        if not ids:
+    def _fetch_device_map_by_sn(self, sns):
+        """按 sn 集合批量查设备（含型号/机柜/模块/机房），返回 {sn: dict}"""
+        sns = [str(s).strip() for s in sns if s]
+        if not sns:
             return {}
-        placeholders = ",".join(["%s"] * len(ids))
-        sql = self.DEVICE_SELECT + " WHERE d.device_id IN (" + placeholders + ")"
-        self.cursor.execute(sql, tuple(ids))
+        placeholders = ",".join(["%s"] * len(sns))
+        sql = self.DEVICE_SELECT + " WHERE d.sn IN (" + placeholders + ")"
+        self.cursor.execute(sql, tuple(sns))
         result = {}
         for row in self.cursor.fetchall():
             item = self._device_dict(row)
-            result[item["device_id"]] = item
+            result[item["sn"]] = item
         return result
+
+    def _attach_u_conflicts(self, devices):
+        """
+        给设备字典列表附加 U 位冲突信息：
+        u_conflict=True / conflict_devices=[同机柜中 U 区间重叠的其他设备]
+        按机柜查全量已上架设备，分页列表里也能发现冲突
+        """
+        cabinet_ids = sorted({d.get("cabinet_id") for d in (devices or [])
+                              if d.get("cabinet_id") and d.get("start_u") is not None})
+        by_cabinet = {}
+        if cabinet_ids:
+            placeholders = ",".join(["%s"] * len(cabinet_ids))
+            self.cursor.execute(
+                """SELECT device_id, device_name, sn, cabinet_id, start_u, end_u
+                   FROM idc_device WHERE cabinet_id IN (""" + placeholders + """)
+                   AND start_u IS NOT NULL""", tuple(cabinet_ids))
+            for row in self.cursor.fetchall():
+                by_cabinet.setdefault(row[3], []).append(row)
+
+        for item in devices or []:
+            item["u_conflict"] = False
+            item["conflict_devices"] = []
+            if not item.get("cabinet_id") or item.get("start_u") is None:
+                continue
+            start_u = int(item["start_u"])
+            end_u = int(item["end_u"] if item.get("end_u") is not None else start_u)
+            conflicts = []
+            for dev_id, device_name, sn, _cab_id, o_start, o_end in by_cabinet.get(item["cabinet_id"], []):
+                if dev_id == item.get("device_id"):
+                    continue
+                o_end = int(o_end if o_end is not None else o_start)
+                if int(o_start) <= end_u and o_end >= start_u:
+                    conflicts.append({
+                        "device_id": dev_id,
+                        "device_name": device_name or "",
+                        "sn": sn or "",
+                        "start_u": int(o_start),
+                        "end_u": o_end,
+                    })
+            item["u_conflict"] = bool(conflicts)
+            item["conflict_devices"] = conflicts
+        return devices
 
     # ==================== 机房 ====================
 
@@ -646,7 +688,7 @@ class IdcDB(mysqldb_netops):
         try:
             sql = self.DEVICE_SELECT + " WHERE d.cabinet_id = %s ORDER BY d.start_u DESC"
             self.cursor.execute(sql, (cabinet_id,))
-            return [self._device_dict(row) for row in self.cursor.fetchall()]
+            return self._attach_u_conflicts([self._device_dict(row) for row in self.cursor.fetchall()])
         except Exception as err:
             logger.error("======IdcDB get_cabinet_devices error========\n%s", str(err))
             return "failed"
@@ -658,7 +700,7 @@ class IdcDB(mysqldb_netops):
         try:
             sql = self.DEVICE_SELECT + " WHERE d.module_id = %s ORDER BY d.cabinet_id ASC, d.start_u DESC"
             self.cursor.execute(sql, (module_id,))
-            return [self._device_dict(row) for row in self.cursor.fetchall()]
+            return self._attach_u_conflicts([self._device_dict(row) for row in self.cursor.fetchall()])
         except Exception as err:
             logger.error("======IdcDB get_devices_by_module error========\n%s", str(err))
             return "failed"
@@ -737,9 +779,11 @@ class IdcDB(mysqldb_netops):
                 sql += " LIMIT %s OFFSET %s"
                 self.cursor.execute(sql, tuple(params + [page_size, offset]))
                 rows = [self._device_dict(row) for row in self.cursor.fetchall()]
+                rows = self._attach_u_conflicts(rows)
                 return {"list": rows, "total": total, "page": page, "page_size": page_size}
             self.cursor.execute(sql, tuple(params))
             rows = [self._device_dict(row) for row in self.cursor.fetchall()]
+            rows = self._attach_u_conflicts(rows)
             return {"list": rows, "total": total}
         except Exception as err:
             logger.error("======IdcDB get_device_list error========\n%s", str(err))
@@ -779,7 +823,9 @@ class IdcDB(mysqldb_netops):
         try:
             self.cursor.execute(self.DEVICE_SELECT + " WHERE d.device_id = %s", (device_id,))
             row = self.cursor.fetchone()
-            return self._device_dict(row) if row else None
+            if not row:
+                return None
+            return self._attach_u_conflicts([self._device_dict(row)])[0]
         except Exception as err:
             logger.error("======IdcDB get_device_by_id error========\n%s", str(err))
             return "failed"
@@ -867,6 +913,23 @@ class IdcDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
+    def delete_devices_by_type(self, device_type):
+        """按型号类型批量删除设备台账（如 server），返回删除条数，失败返回 "failed" """
+        try:
+            self.cursor.execute(
+                """DELETE d FROM idc_device d
+                   JOIN idc_device_model m ON d.model_id = m.model_id
+                   WHERE m.device_type = %s""", (device_type,))
+            self.conn.commit()
+            return self.cursor.rowcount
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB delete_devices_by_type error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
     def place_device(self, device_id, room_id, module_id, cabinet_id, start_u, end_u, status):
         try:
             sql = """UPDATE idc_device
@@ -927,10 +990,10 @@ class IdcDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
-    def count_device_cables(self, device_id):
+    def count_device_cables(self, sn):
         try:
             self.cursor.execute(
-                "SELECT COUNT(*) FROM idc_cable WHERE a_device_id=%s OR b_device_id=%s", (device_id, device_id)
+                "SELECT COUNT(*) FROM idc_cable WHERE a_device_sn=%s OR b_device_sn=%s", (sn, sn)
             )
             return self.cursor.fetchone()[0]
         except Exception as err:
@@ -1127,6 +1190,53 @@ class IdcDB(mysqldb_netops):
             self.cursor.close()
             self.conn.close()
 
+    def get_cabinet_device_occupancy(self):
+        """
+        台账中已上架设备（start_u 非空）的机柜占用，
+        返回 {cabinet_id: [(start_u, end_u, device_id, sn)]}，失败返回 "failed"
+        """
+        try:
+            self.cursor.execute(
+                """SELECT cabinet_id, start_u, end_u, device_id, sn FROM idc_device
+                   WHERE cabinet_id IS NOT NULL AND start_u IS NOT NULL""")
+            occ = {}
+            for cab_id, start_u, end_u, device_id, sn in self.cursor.fetchall():
+                occ.setdefault(cab_id, []).append((start_u, end_u or start_u, device_id, sn))
+            return occ
+        except Exception as err:
+            logger.error("======IdcDB get_cabinet_device_occupancy error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def get_or_create_network_model(self, model_name, rack_style="switch", u_size=1):
+        """
+        按型号名取网络设备型号 id，没有则以 device_type=网络设备 新建
+        :return: (model_id, created) 或 ("failed", False)
+        """
+        try:
+            self.cursor.execute(
+                "SELECT model_id FROM idc_device_model WHERE model_name=%s", (model_name,))
+            row = self.cursor.fetchone()
+            if row:
+                return row[0], False
+            now = _now()
+            self.cursor.execute(
+                """INSERT INTO idc_device_model
+                   (model_name, device_type, rack_style, u_size, rated_power_w, created_at, updated_at)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (model_name, "网络设备", rack_style, u_size, 0, now, now))
+            self.conn.commit()
+            return self.cursor.lastrowid, True
+        except Exception as err:
+            self.conn.rollback()
+            logger.error("======IdcDB get_or_create_network_model error========\n%s", str(err))
+            return "failed", False
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
     # ==================== 待录入设备同步（Ocean 网络设备等定时任务用） ====================
 
     def get_request_sn_index(self):
@@ -1240,23 +1350,23 @@ class IdcDB(mysqldb_netops):
 
     CABLE_SELECT = """
         SELECT c.cable_id, c.cable_no, c.cable_type, c.status,
-               c.a_end_type, c.a_device_id, c.a_port_name, c.a_location,
-               c.b_end_type, c.b_device_id, c.b_port_name, c.b_location,
+               c.a_end_type, c.a_device_sn, c.a_port_name, c.a_location,
+               c.b_end_type, c.b_device_sn, c.b_port_name, c.b_location,
                c.length_m, c.route_text, c.operation_desc, c.remark,
                c.created_at, c.updated_at
         FROM idc_cable c
-        LEFT JOIN idc_device ad ON ad.device_id = c.a_device_id
+        LEFT JOIN idc_device ad ON ad.sn = c.a_device_sn
         LEFT JOIN idc_device_model adm ON adm.model_id = ad.model_id
         LEFT JOIN idc_cabinet ac ON ac.cabinet_id = ad.cabinet_id
-        LEFT JOIN idc_device bd ON bd.device_id = c.b_device_id
+        LEFT JOIN idc_device bd ON bd.sn = c.b_device_sn
         LEFT JOIN idc_device_model bdm ON bdm.model_id = bd.model_id
         LEFT JOIN idc_cabinet bc ON bc.cabinet_id = bd.cabinet_id
     """
 
     def _cable_dict(self, row, device_map):
         item = _row_to_dict(self.cursor, row)
-        item["a_device"] = device_map.get(item.get("a_device_id"))
-        item["b_device"] = device_map.get(item.get("b_device_id"))
+        item["a_device"] = device_map.get(item.get("a_device_sn"))
+        item["b_device"] = device_map.get(item.get("b_device_sn"))
         return item
 
     def get_cable_list(self, filters):
@@ -1274,9 +1384,9 @@ class IdcDB(mysqldb_netops):
                 ]
                 where.append("(" + " OR ".join([f + " LIKE %s" for f in fields]) + ")")
                 params.extend([kw] * len(fields))
-            if filters.get("device_id"):
-                v = int(filters["device_id"])
-                where.append("(c.a_device_id = %s OR c.b_device_id = %s)")
+            if filters.get("device_sn"):
+                v = str(filters["device_sn"]).strip()
+                where.append("(c.a_device_sn = %s OR c.b_device_sn = %s)")
                 params.extend([v, v])
             if filters.get("room_id"):
                 v = int(filters["room_id"])
@@ -1303,16 +1413,16 @@ class IdcDB(mysqldb_netops):
             self.cursor.execute(sql, tuple(params))
             rows = self.cursor.fetchall()
             cable_items = [_row_to_dict(self.cursor, row) for row in rows]
-            device_ids = set()
+            device_sns = set()
             for item in cable_items:
-                if item.get("a_device_id"):
-                    device_ids.add(item["a_device_id"])
-                if item.get("b_device_id"):
-                    device_ids.add(item["b_device_id"])
-            device_map = self._fetch_device_map(device_ids)
+                if item.get("a_device_sn"):
+                    device_sns.add(item["a_device_sn"])
+                if item.get("b_device_sn"):
+                    device_sns.add(item["b_device_sn"])
+            device_map = self._fetch_device_map_by_sn(device_sns)
             for item in cable_items:
-                item["a_device"] = device_map.get(item.get("a_device_id"))
-                item["b_device"] = device_map.get(item.get("b_device_id"))
+                item["a_device"] = device_map.get(item.get("a_device_sn"))
+                item["b_device"] = device_map.get(item.get("b_device_sn"))
             return cable_items
         except Exception as err:
             logger.error("======IdcDB get_cable_list error========\n%s", str(err))
@@ -1328,10 +1438,10 @@ class IdcDB(mysqldb_netops):
             if not row:
                 return None
             item = _row_to_dict(self.cursor, row)
-            ids = [item.get("a_device_id"), item.get("b_device_id")]
-            device_map = self._fetch_device_map(ids)
-            item["a_device"] = device_map.get(item.get("a_device_id"))
-            item["b_device"] = device_map.get(item.get("b_device_id"))
+            sns = [item.get("a_device_sn"), item.get("b_device_sn")]
+            device_map = self._fetch_device_map_by_sn(sns)
+            item["a_device"] = device_map.get(item.get("a_device_sn"))
+            item["b_device"] = device_map.get(item.get("b_device_sn"))
             return item
         except Exception as err:
             logger.error("======IdcDB get_cable_by_id error========\n%s", str(err))
@@ -1361,15 +1471,15 @@ class IdcDB(mysqldb_netops):
         try:
             data = waf(data)
             sql = """INSERT INTO idc_cable
-                     (cable_no, cable_type, status, a_end_type, a_device_id, a_port_name, a_location,
-                      b_end_type, b_device_id, b_port_name, b_location, length_m, route_text,
+                     (cable_no, cable_type, status, a_end_type, a_device_sn, a_port_name, a_location,
+                      b_end_type, b_device_sn, b_port_name, b_location, length_m, route_text,
                       operation_desc, remark, created_at, updated_at)
                      VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
             now = _now()
             self.cursor.execute(sql, (
                 data.get("cable_no"), data.get("cable_type"), data.get("status", 1),
-                data.get("a_end_type", "device"), data.get("a_device_id"), data.get("a_port_name") or "",
-                data.get("a_location") or "", data.get("b_end_type", "device"), data.get("b_device_id"),
+                data.get("a_end_type", "device"), data.get("a_device_sn"), data.get("a_port_name") or "",
+                data.get("a_location") or "", data.get("b_end_type", "device"), data.get("b_device_sn"),
                 data.get("b_port_name") or "", data.get("b_location") or "", data.get("length_m"),
                 data.get("route_text") or "", data.get("operation_desc") or "", data.get("remark") or "",
                 now, now
@@ -1388,14 +1498,14 @@ class IdcDB(mysqldb_netops):
         try:
             data = waf(data)
             sql = """UPDATE idc_cable
-                     SET cable_no=%s, cable_type=%s, a_end_type=%s, a_device_id=%s, a_port_name=%s, a_location=%s,
-                         b_end_type=%s, b_device_id=%s, b_port_name=%s, b_location=%s,
+                     SET cable_no=%s, cable_type=%s, a_end_type=%s, a_device_sn=%s, a_port_name=%s, a_location=%s,
+                         b_end_type=%s, b_device_sn=%s, b_port_name=%s, b_location=%s,
                          length_m=%s, route_text=%s, operation_desc=%s, remark=%s, updated_at=%s
                      WHERE cable_id=%s"""
             self.cursor.execute(sql, (
                 data.get("cable_no"), data.get("cable_type"), data.get("a_end_type", "device"),
-                data.get("a_device_id"), data.get("a_port_name") or "", data.get("a_location") or "",
-                data.get("b_end_type", "device"), data.get("b_device_id"), data.get("b_port_name") or "",
+                data.get("a_device_sn"), data.get("a_port_name") or "", data.get("a_location") or "",
+                data.get("b_end_type", "device"), data.get("b_device_sn"), data.get("b_port_name") or "",
                 data.get("b_location") or "", data.get("length_m"), data.get("route_text") or "",
                 data.get("operation_desc") or "", data.get("remark") or "", _now(), data.get("cable_id")
             ))
