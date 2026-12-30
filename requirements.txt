@@ -16,3 +16,7 @@ ldap3
 pycryptodome
 elasticsearch
 jinja2
+python-socketio==5.16.4
+python-engineio==4.13.5
+simple-websocket==1.1.0
+wsproto==1.2.0
