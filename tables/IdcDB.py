@@ -1656,11 +1656,68 @@ class IdcDB(mysqldb_netops):
                 data.get("rack_style") or data.get("device_type") or "other",
                 data.get("u_size", 1), data.get("rated_power_w", 0), _now(), data.get("model_id")
             ))
+            # 型号 U 数变更时同步已上架设备的结束 U 位（end_u = start_u + u_size - 1），
+            # 与型号修改同事务，避免型号和设备占用范围不一致
+            self.cursor.execute(
+                """UPDATE idc_device
+                   SET end_u = start_u + %s - 1
+                   WHERE model_id = %s AND start_u IS NOT NULL""",
+                (data.get("u_size", 1), data.get("model_id"))
+            )
+            affected = self.cursor.rowcount
             self.conn.commit()
-            return self.cursor.rowcount
+            return affected
         except Exception as err:
             self.conn.rollback()
             logger.error("======IdcDB update_model error========\n%s", str(err))
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def get_model_layout_issues(self, model_id):
+        """
+        检查型号已上架设备在新 U 数下是否越界或与同机柜设备冲突
+        :return: {"overflow": [device...], "conflict": [device...]}，失败返回 "failed"
+        """
+        try:
+            self.cursor.execute(
+                """SELECT d.device_id, d.device_name, d.sn, d.cabinet_id, d.start_u, d.end_u, c.u_height
+                   FROM idc_device d LEFT JOIN idc_cabinet c ON c.cabinet_id = d.cabinet_id
+                   WHERE d.model_id = %s AND d.cabinet_id IS NOT NULL AND d.start_u IS NOT NULL""",
+                (model_id,))
+            targets = self.cursor.fetchall()
+            issues = {"overflow": [], "conflict": []}
+            if not targets:
+                return issues
+
+            cabinet_ids = sorted({row[3] for row in targets})
+            placeholders = ",".join(["%s"] * len(cabinet_ids))
+            self.cursor.execute(
+                """SELECT device_id, device_name, sn, cabinet_id, start_u, end_u
+                   FROM idc_device WHERE cabinet_id IN (""" + placeholders + """)
+                   AND start_u IS NOT NULL""", tuple(cabinet_ids))
+            by_cabinet = {}
+            for row in self.cursor.fetchall():
+                by_cabinet.setdefault(row[3], []).append(row)
+
+            for device_id, device_name, sn, cabinet_id, start_u, end_u, u_height in targets:
+                start_u = int(start_u)
+                end_u = int(end_u if end_u is not None else start_u)
+                desc = {"device_id": device_id, "device_name": device_name or "", "sn": sn or "",
+                        "start_u": start_u, "end_u": end_u}
+                if u_height and end_u > int(u_height):
+                    issues["overflow"].append(desc)
+                for o_id, o_name, o_sn, _cab, o_start, o_end in by_cabinet.get(cabinet_id, []):
+                    if o_id == device_id:
+                        continue
+                    o_end = int(o_end if o_end is not None else o_start)
+                    if int(o_start) <= end_u and o_end >= start_u:
+                        issues["conflict"].append(desc)
+                        break
+            return issues
+        except Exception as err:
+            logger.error("======IdcDB get_model_layout_issues error========\n%s", str(err))
             return "failed"
         finally:
             self.cursor.close()

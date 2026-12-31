@@ -60,15 +60,23 @@ def save_model(data):
             "rated_power_w": rated_power
         }
         if editing:
-            ref = IdcDB().count_devices_by_model(model_id)
-            if ref == "failed":
-                return fail("校验型号引用数失败", 500)
-            if ref > 0 and u_size != int(editing.get("u_size") or 0):
-                return fail("该型号已被 %d 台设备引用，不能修改占用 U 数" % ref)
+            old_u_size = int(editing.get("u_size") or 0)
             res = IdcDB().update_model(payload)
             if res == "failed":
                 return fail("保存型号失败", 500)
-            return ok(IdcDB().get_model_by_id(model_id), "保存成功")
+            model = IdcDB().get_model_by_id(model_id)
+            if u_size != old_u_size:
+                # U 数变更会同步已上架设备的 end_u，检查是否造成越界/冲突，仅提示不拦截
+                issues = IdcDB().get_model_layout_issues(model_id)
+                if issues != "failed":
+                    tips = []
+                    if issues["overflow"]:
+                        tips.append("%d 台设备超出机柜总 U 数" % len(issues["overflow"]))
+                    if issues["conflict"]:
+                        tips.append("%d 台设备与其他设备 U 位冲突" % len(issues["conflict"]))
+                    if tips:
+                        model["layout_warning"] = "U 数已同步到已上架设备，但" + "，".join(tips) + "，请到机柜视图调整位置"
+            return ok(model, "保存成功")
         new_id = IdcDB().add_model(payload)
         if new_id == "failed":
             return fail("保存型号失败", 500)
