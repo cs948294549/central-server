@@ -751,6 +751,12 @@ class IdcDB(mysqldb_netops):
         if filters.get("device_type"):
             where.append("dm.device_type = %s")
             params.append(filters["device_type"])
+        if filters.get("model_id"):
+            where.append("d.model_id = %s")
+            params.append(int(filters["model_id"]))
+        elif filters.get("model_name"):
+            where.append("dm.model_name = %s")
+            params.append(str(filters["model_name"]).strip())
         if include_status and filters.get("status") not in (None, ""):
             where.append("d.status = %s")
             params.append(int(filters["status"]))
