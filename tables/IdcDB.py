@@ -737,8 +737,8 @@ class IdcDB(mysqldb_netops):
         params = []
         if include_keyword and filters.get("keyword"):
             kw = "%" + str(filters["keyword"]).strip() + "%"
-            where.append("(d.device_name LIKE %s OR d.sn LIKE %s OR d.oob_mgmt_ip LIKE %s OR d.inband_mgmt_ip LIKE %s)")
-            params.extend([kw, kw, kw, kw])
+            where.append("(d.device_name LIKE %s OR d.sn LIKE %s OR d.oob_mgmt_ip LIKE %s OR d.inband_mgmt_ip LIKE %s OR dm.model_name LIKE %s)")
+            params.extend([kw, kw, kw, kw, kw])
         if filters.get("room_id"):
             where.append("d.room_id = %s")
             params.append(int(filters["room_id"]))
