@@ -7,8 +7,8 @@
 说明：
 - 数据源是 CollectDB.getfulltextDeviceGates，它在 gates 的基础上 join 了
   ports / devices，能一并拿到设备名、接口名、接口描述、接口状态，便于人工确认来源
-- 请求表是采集结果的镜像而非台账：网段还在就刷新 last_seen，网段消失
-  （接口删了/地址换了）超过 stale_minutes 就删行，忽略标记也一起删。
+- 请求表是采集结果的镜像而非台账：网段还在就刷新 last_seen，gates 里已经没有
+  的网段（接口删了/地址换了）请求直接删除，忽略标记也一起删。
   因此 ignored 只对持续存在的网段有意义，这正是标记要表达的意思
 - 比对口径是「网络地址 + 前缀长度」精确匹配：10.1.0.0/16 已登记时
   10.1.1.0/24 仍会提请求，父网段包含关系不做判定
@@ -251,6 +251,8 @@ def sync(gate_data, dry_run=False):
     logger.info(f"比对完成：已登记 {len(existed_nets)} 个，待回收 {len(reclaim_nets)} 个，"
                 f"缺失 {len(missing)} 个")
 
+    valid_nets = {(net["ip"], net["mask"]) for net in gate_nets}
+
     if dry_run:
         for net in missing:
             logger.info(f"[dry-run] 待提请求: {net['ip']}/{net['mask']} "
@@ -260,6 +262,14 @@ def sync(gate_data, dry_run=False):
             logger.info(f"[dry-run] 待回收: {net['ip']}/{net['mask']} "
                         f"(网关 {net['gateway']} / {net['device_name'] or net['device_ip']} "
                         f"/ {net['port_name']})")
+        absent = IpamDB().get_net_request_absent(valid_nets)
+        if absent == "failed":
+            logger.error("[dry-run] 查询待清理请求失败")
+        else:
+            for item in absent:
+                logger.info(f"[dry-run] 待清理: {item['ip']}/{item['mask']} (状态 {item['status']})")
+            if absent:
+                logger.info(f"[dry-run] 共 {len(absent)} 条请求在 gates 中已不存在，正式执行时会删除")
         return result
 
     # 3. 分批写入请求表
@@ -302,22 +312,18 @@ def sync(gate_data, dry_run=False):
         except Exception as e:
             logger.error(f"删除已登记网段的请求异常: {e}")
 
-    # 5. 清理网段已消失的请求
-    # 放在写入之后：本轮采到的网段 last_seen 刚刷新过，不会被误删
-    # 有批次写失败时跳过：那些网段的 last_seen 没刷新上，清理会把还在的网段连同
-    # 人工标的忽略一起删掉，等下一轮写成功了再清
-    if result["failed"]:
-        logger.warning("本轮有批次写入失败，跳过清理，避免误删仍存在的网段请求")
-    else:
-        try:
-            cleaned = IpamDB().delete_net_request_stale(TASK_CONFIG["stale_minutes"])
-            if cleaned == "failed":
-                logger.error("清理已消失的网段请求失败")
-            elif cleaned:
-                result["cleaned"] = cleaned
-                logger.info(f"网段已消失，清理 {cleaned} 条请求")
-        except Exception as e:
-            logger.error(f"清理已消失的网段请求异常: {e}")
+    # 5. 清理 gates 里已不存在的请求（接口删了、地址换了）
+    # 放在写入之后：本轮采到的网段集合作为白名单，不在集合里的请求直接删除，
+    # 不依赖 last_seen 过期窗口；人工忽略的也一并删除（网段都没了，忽略标记也没意义）
+    try:
+        cleaned = IpamDB().delete_net_request_absent(valid_nets)
+        if cleaned == "failed":
+            logger.error("清理已消失的网段请求失败")
+        elif cleaned:
+            result["cleaned"] = cleaned
+            logger.info(f"网段已消失，清理 {cleaned} 条请求")
+    except Exception as e:
+        logger.error(f"清理已消失的网段请求异常: {e}")
 
     logger.info("网段登记请求同步完成 - "
                 f"网段总数: {result['total']}, 缺失: {result['missing']}, "

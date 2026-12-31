@@ -828,15 +828,76 @@ class IpamDB(mysqldb_netops):
             if not nets:
                 return 0
 
-            sql = "DELETE FROM ipam_net_request WHERE ip = %s AND mask = %s"
-            params_list = [(n["ip"], str(n["mask"])) for n in nets]
-            self.cursor.executemany(sql, params_list)
-            deleted = self.cursor.rowcount
+            # 请求表数据量小，先查全表在内存里匹配 ID，再分批 IN 删除；
+            # 逐条 executemany 会按条往返数据库，几百条就要几十秒
+            target = {(str(n["ip"]), str(n["mask"])) for n in nets}
+            self.cursor.execute("SELECT id, ip, mask FROM ipam_net_request")
+            ids = [row[0] for row in self.cursor.fetchall()
+                   if (row[1], str(row[2])) in target]
+            if not ids:
+                return 0
+
+            deleted = 0
+            for chunk in [ids[i:i + 500] for i in range(0, len(ids), 500)]:
+                placeholders = ", ".join(["%s"] * len(chunk))
+                self.cursor.execute(
+                    f"DELETE FROM ipam_net_request WHERE id IN ({placeholders})", chunk)
+                deleted += self.cursor.rowcount
             self.conn.commit()
             return deleted
         except Exception as e:
             self.conn.rollback()
             logger.error(f"按网段删除登记请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def get_net_request_absent(self, valid_nets):
+        """
+        查询本轮采集结果中已不存在的请求（gates 里没有这个网段了）
+        :param valid_nets: 本轮采集到的网段集合 {(ip, mask), ...}
+        :return: [{id, ip, mask, status}, ...]，失败返回 "failed"
+        """
+        try:
+            self.cursor.execute("SELECT id, ip, mask, status FROM ipam_net_request")
+            return [{"id": row[0], "ip": row[1], "mask": str(row[2]), "status": row[3]}
+                    for row in self.cursor.fetchall()
+                    if (row[1], str(row[2])) not in valid_nets]
+        except Exception as e:
+            logger.error(f"查询采集已不存在的网段请求失败: {e}")
+            return "failed"
+        finally:
+            self.cursor.close()
+            self.conn.close()
+
+    def delete_net_request_absent(self, valid_nets):
+        """
+        删除本轮采集结果中已不存在的请求（gates 里没有这个网段了）
+
+        与 upsert 后的状态无关：pending / ignored / reclaim 都删，表是采集结果的镜像，
+        网段在设备上已经不存在了，请求没有意义
+        :param valid_nets: 本轮采集到的网段集合 {(ip, mask), ...}
+        :return: 删除条数，失败返回 "failed"
+        """
+        try:
+            self.cursor.execute("SELECT id, ip, mask FROM ipam_net_request")
+            stale_ids = [row[0] for row in self.cursor.fetchall()
+                         if (row[1], str(row[2])) not in valid_nets]
+            if not stale_ids:
+                return 0
+
+            deleted = 0
+            for chunk in [stale_ids[i:i + 500] for i in range(0, len(stale_ids), 500)]:
+                placeholders = ", ".join(["%s"] * len(chunk))
+                self.cursor.execute(
+                    f"DELETE FROM ipam_net_request WHERE id IN ({placeholders})", chunk)
+                deleted += self.cursor.rowcount
+            self.conn.commit()
+            return deleted
+        except Exception as e:
+            self.conn.rollback()
+            logger.error(f"删除采集已不存在的网段请求失败: {e}")
             return "failed"
         finally:
             self.cursor.close()
