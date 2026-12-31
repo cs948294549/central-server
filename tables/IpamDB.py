@@ -855,12 +855,15 @@ class IpamDB(mysqldb_netops):
 
     def get_net_request_absent(self, valid_nets):
         """
-        查询本轮采集结果中已不存在的请求（gates 里没有这个网段了）
+        查询本轮采集结果中已不存在、且已忽略的请求（gates 里没有这个网段了）
+
+        只清理 ignored：pending / reclaim 的网段在 ipam 里还可能有记录，
+        直接删掉请求会丢失待处理/待回收的提醒
         :param valid_nets: 本轮采集到的网段集合 {(ip, mask), ...}
         :return: [{id, ip, mask, status}, ...]，失败返回 "failed"
         """
         try:
-            self.cursor.execute("SELECT id, ip, mask, status FROM ipam_net_request")
+            self.cursor.execute("SELECT id, ip, mask, status FROM ipam_net_request WHERE status = 'ignored'")
             return [{"id": row[0], "ip": row[1], "mask": str(row[2]), "status": row[3]}
                     for row in self.cursor.fetchall()
                     if (row[1], str(row[2])) not in valid_nets]
@@ -873,15 +876,15 @@ class IpamDB(mysqldb_netops):
 
     def delete_net_request_absent(self, valid_nets):
         """
-        删除本轮采集结果中已不存在的请求（gates 里没有这个网段了）
+        删除本轮采集结果中已不存在、且已忽略的请求（gates 里没有这个网段了）
 
-        与 upsert 后的状态无关：pending / ignored / reclaim 都删，表是采集结果的镜像，
-        网段在设备上已经不存在了，请求没有意义
+        只清理 ignored：pending / reclaim 的网段在 ipam 里还可能有记录，
+        直接删掉请求会丢失待处理/待回收的提醒
         :param valid_nets: 本轮采集到的网段集合 {(ip, mask), ...}
         :return: 删除条数，失败返回 "failed"
         """
         try:
-            self.cursor.execute("SELECT id, ip, mask FROM ipam_net_request")
+            self.cursor.execute("SELECT id, ip, mask FROM ipam_net_request WHERE status = 'ignored'")
             stale_ids = [row[0] for row in self.cursor.fetchall()
                          if (row[1], str(row[2])) not in valid_nets]
             if not stale_ids:

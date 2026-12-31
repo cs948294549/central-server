@@ -313,8 +313,9 @@ def sync(gate_data, dry_run=False):
             logger.error(f"删除已登记网段的请求异常: {e}")
 
     # 5. 清理 gates 里已不存在的请求（接口删了、地址换了）
-    # 放在写入之后：本轮采到的网段集合作为白名单，不在集合里的请求直接删除，
-    # 不依赖 last_seen 过期窗口；人工忽略的也一并删除（网段都没了，忽略标记也没意义）
+    # 放在写入之后：本轮采到的网段集合作为白名单，不在集合里的 ignored 请求直接删除，
+    # 不依赖 last_seen 过期窗口；pending / reclaim 不删，网段在 ipam 里可能还有记录，
+    # 删了会丢失待登记/待回收的提醒
     try:
         cleaned = IpamDB().delete_net_request_absent(valid_nets)
         if cleaned == "failed":
